@@ -704,8 +704,39 @@ func (p *Parser) parseSelectCase(cl Tokens, index int, pos int, ci *selectCase) 
 		assignIdx = assIdx
 	}
 	var chExpr Tokens
-	if assignIdx >= 0 {
-		isDefine := defIdx >= 0
+	if defIdx < 0 && assIdx >= 0 {
+		// `case lhs[, ok] = <-ch:` receives into fresh temporaries and starts
+		// the body with `lhs[, ok] = tmp[, tmpOk]`: the targets may be any
+		// assignable operands (x.f, a[i], *p), are evaluated only once this
+		// case is chosen, and are left untouched when another case is.
+		p.pushScope("c" + strconv.Itoa(index))
+		lhsToks := header[:assignIdx].Split(lang.Comma)
+		if len(lhsToks) > 2 {
+			p.popScope()
+			return p.errAt(cl[0], "invalid select recv assignment")
+		}
+		apos := header[assignIdx].Pos
+		assign := append(Tokens{}, header[:assignIdx]...)
+		assign = append(assign, newToken(lang.Assign, "", apos, 1))
+		for j, lt := range lhsToks {
+			if len(lt) == 0 {
+				p.popScope()
+				return p.errAt(cl[0], "invalid select recv assignment")
+			}
+			tmp := "_selrecv_" + strconv.Itoa(j) + "_"
+			scoped := p.addLocalVar(tmp)
+			if j == 0 {
+				ci.valName = scoped
+			} else {
+				ci.okName = scoped
+				assign = append(assign, newToken(lang.Comma, ",", apos))
+			}
+			assign = append(assign, newIdent(tmp, apos))
+		}
+		assign = append(assign, newSemicolon(apos))
+		bodyToks = append(assign, bodyToks...)
+		chExpr = header[assignIdx+1:]
+	} else if assignIdx >= 0 {
 		// Per-case scope so each case's variables are independent.
 		p.pushScope("c" + strconv.Itoa(index))
 		lhsToks := header[:assignIdx].Split(lang.Comma)
@@ -723,18 +754,10 @@ func (p *Parser) parseSelectCase(cl Tokens, index int, pos int, ci *selectCase) 
 				continue
 			}
 			var scopedName string
-			if isDefine {
-				if p.funcScope != "" {
-					scopedName = p.addLocalVar(name)
-				} else {
-					scopedName = p.addGlobalVar(name)
-				}
+			if p.funcScope != "" {
+				scopedName = p.addLocalVar(name)
 			} else {
-				if _, sn, ok := p.Symbols.Get(name, p.scope); ok && sn != "" {
-					scopedName = sn + "/" + name
-				} else {
-					scopedName = p.scopedName(name)
-				}
+				scopedName = p.addGlobalVar(name)
 			}
 			if j == 0 {
 				ci.valName = scopedName
