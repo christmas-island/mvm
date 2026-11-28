@@ -1310,12 +1310,18 @@ func (p *Parser) postfixType(in Tokens) (*mtype.Type, int) {
 			return containerTyp.Elem(), 1 + il + cl
 		case reflect.String:
 			return p.Symbols["uint8"].Type, 1 + il + cl
+		case reflect.Pointer:
+			// Indexing a pointer to an array indexes the array it points to.
+			if et := containerTyp.Elem(); et != nil && et.Kind() == reflect.Array {
+				return et.Elem(), 1 + il + cl
+			}
 		}
 		return nil, 0
 
 	case id == lang.Slice:
-		// x[lo:hi(:max)]: slicing a slice/string keeps x's type; an array yields
-		// []elem. Operands precede the op as [container, lo, hi(, max)].
+		// x[lo:hi(:max)]: slicing a slice/string keeps x's type; an array or a
+		// pointer to an array yields []elem. Operands precede the op as
+		// [container, lo, hi(, max)].
 		nIdx := 2
 		if three, _ := t.Arg[0].(bool); three {
 			nIdx = 3
@@ -1340,6 +1346,11 @@ func (p *Parser) postfixType(in Tokens) (*mtype.Type, int) {
 			return containerTyp, total
 		case reflect.Array:
 			return derive.SymSlice(containerTyp.Elem()), total
+		case reflect.Pointer:
+			// Slicing a pointer to an array slices the array it points to.
+			if et := containerTyp.Elem(); et != nil && et.Kind() == reflect.Array {
+				return derive.SymSlice(et.Elem()), total
+			}
 		}
 		return nil, 0
 
