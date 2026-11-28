@@ -435,6 +435,14 @@ its goroutine fault, as an interpreted goroutine does.
 - `Recover` clears the panic state if called inside a deferred function.
 - `DeferRet` is emitted at function exit to run deferred functions in LIFO
   order.
+- A range loop pulls its values through `iter.Pull`/`Pull2`; for a range over
+  a func, the iterator is interpreted code on the pull's coroutine, and a
+  panic there comes back from the loop's `next` or `stop` call.
+  `iterNext`/`iterNext2`/`iterStop` adopt it as the machine's panic
+  (`adoptNativePanic`, as for a native call), so it unwinds from the loop.
+  A `return` out of range loops stops their iterators before the frame's
+  deferred calls run. A body panic does not pass through the iterator's
+  frames, so a `recover` in the iterator does not see it.
 
 **Diagnostics: `PanicError`.** When a raw Go panic (nil deref, divide by
 zero, a `reflect.Convert` mismatch, an explicit interpreted `panic(...)`)

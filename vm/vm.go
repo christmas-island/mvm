@@ -481,6 +481,7 @@ type Machine struct {
 type iterEntry struct {
 	fp         int
 	next, stop Value
+	fn         bool // range over a func: its iterator runs program code, which may panic
 }
 
 func (m *Machine) popIterStop() {
@@ -1791,15 +1792,16 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 			sp++
 			mem[sp] = boolVal(uint(mem[int(c.A)+fp-1].num) > uint(int(c.B)))
 		case GetLocalReturn:
+			if len(m.iterStack) != 0 && m.iterStopFrame(mem, fp, ip) {
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			}
 			sp++
 			mem[sp] = mem[int(c.A)+fp-1]
 			retIPInfo := mem[fp-2].num
 			frameBase := int(retIPInfo >> 48)
 			ip = int(int32(retIPInfo))
 			ofp := fp
-			if len(m.iterStack) != 0 {
-				m.dropIterFrames(ofp) // early return out of a range loop skips Stop
-			}
 			fpVal := mem[fp-1].num
 			if fpVal&heapSavedFlag != 0 {
 				fp = int(fpVal &^ heapSavedFlag)
@@ -2518,26 +2520,46 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 				mem[sp] = ValueOf(0)
 			}
 		case Next:
-			if k, ok := m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, bool))(); ok {
+			k, ok, panicked := m.iterNext(mem, fp, ip)
+			switch {
+			case panicked:
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			case ok:
 				m.assignSlot(&m.globals[int(c.B)], FromReflect(k))
-			} else {
+			default:
 				ip += int(c.A)
 				continue
 			}
 		case NextLocal:
-			if k, ok := m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, bool))(); ok {
+			k, ok, panicked := m.iterNext(mem, fp, ip)
+			switch {
+			case panicked:
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			case ok:
 				m.assignSlot(&mem[fp-1+int(c.B)], FromReflect(k))
-			} else {
+			default:
 				ip += int(c.A)
 				continue
 			}
 		case Next0:
-			if _, ok := m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, bool))(); !ok {
+			_, ok, panicked := m.iterNext(mem, fp, ip)
+			if panicked {
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			}
+			if !ok {
 				ip += int(c.A)
 				continue
 			}
 		case Next2:
-			if k, v, ok := m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, reflect.Value, bool))(); ok {
+			k, v, ok, panicked := m.iterNext2(mem, fp, ip)
+			if panicked {
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			}
+			if ok {
 				kAddr, vAddr := int(int16(c.B)), int(int16(c.B>>16))
 				m.assignSlot(&m.globals[kAddr], FromReflect(k))
 				m.assignSlot(&m.globals[vAddr], FromReflect(v))
@@ -2546,7 +2568,12 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 				continue
 			}
 		case Next2Local:
-			if k, v, ok := m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, reflect.Value, bool))(); ok {
+			k, v, ok, panicked := m.iterNext2(mem, fp, ip)
+			if panicked {
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			}
+			if ok {
 				kAddr, vAddr := int(int16(c.B)), int(int16(c.B>>16))
 				m.assignSlot(&mem[fp-1+kAddr], FromReflect(k))
 				m.assignSlot(&mem[fp-1+vAddr], FromReflect(v))
@@ -2599,7 +2626,7 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 				}
 			}
 			next, stop := iter.Pull(seq)
-			m.iterStack = append(m.iterStack, iterEntry{fp: fp, next: ValueOf(next), stop: ValueOf(stop)})
+			m.iterStack = append(m.iterStack, iterEntry{fp: fp, next: ValueOf(next), stop: ValueOf(stop), fn: c.B != 0})
 			sp -= int(c.A>>1) + 1 // drop the n dead loop-var values + the subject
 		case Pull2:
 			v := mem[sp]
@@ -2620,7 +2647,7 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 				seq2 = v.Seq2()
 			}
 			next, stop := iter.Pull2(seq2)
-			m.iterStack = append(m.iterStack, iterEntry{fp: fp, next: ValueOf(next), stop: ValueOf(stop)})
+			m.iterStack = append(m.iterStack, iterEntry{fp: fp, next: ValueOf(next), stop: ValueOf(stop), fn: c.B != 0})
 			sp -= int(c.A>>1) + 1 // drop the n dead loop-var values + the subject
 		case Grow:
 			a := int(c.A)
@@ -2981,6 +3008,13 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 			}
 
 		case Return:
+			// A return out of range loops ends their iterators first, as the
+			// bodies of range-over-func loops returning false would; an
+			// iterator may panic then.
+			if len(m.iterStack) != 0 && m.iterStopFrame(mem, fp, ip) {
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			}
 			// Read nret and frameBase from the packed retIP slot.
 			retIPInfo := mem[fp-2].num
 			nret := int((retIPInfo >> 32) & retNretMask)
@@ -3099,9 +3133,6 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 			// No pending defers: normal frame teardown.
 			ip = int(int32(retIPInfo))
 			ofp := fp
-			if len(m.iterStack) != 0 {
-				m.dropIterFrames(ofp) // early return out of a range loop skips Stop
-			}
 			fpVal := mem[fp-1].num
 			if fpVal&heapSavedFlag != 0 {
 				fp = int(fpVal &^ heapSavedFlag)
@@ -3145,7 +3176,10 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 			mem[sp-3] = Value{ref: derefArray(mem[sp-3].ref).Slice3(low, high, hi)}
 			sp -= 3
 		case Stop:
-			m.popIterStop()
+			if m.iterStop(mem, fp, ip) {
+				ip = m.stageUnwind(ip, fp, mem)
+				continue
+			}
 		// Generic bitwise.
 		case BitAnd:
 			mem[sp-1].num &= mem[sp].num
@@ -5086,35 +5120,10 @@ func (m *Machine) unwrapVariadicIface(last reflect.Value) reflect.Value {
 // invokeNative runs a native func/method call, recovering any Go panic.
 func (m *Machine) invokeNative(hook NativeMethodHook, hookRecv, rv reflect.Value, in []reflect.Value, spread bool) (out []reflect.Value, panicked bool) {
 	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		// An mvm panic that escaped a nested re-entrant Run via a native callback:
-		// re-establish it with its original value so an outer interpreted recover() sees it.
-		if pe, ok := asPanicError(r); ok {
-			m.panicking = true
-			m.panicVal = FromReflect(reflect.ValueOf(pe.Raw))
-			m.stitchBoundary(pe, rv)
-			m.panicInfo = pe // keep the inner run's source pos + mvm stack
-			m.panicReraised = true
+		if r := recover(); r != nil {
+			m.adoptNativePanic(r, rv, in)
 			panicked = true
-			return
 		}
-		// Clean-exit signal must not be interceptable by recover(); re-panic.
-		// A genuine native panic(err) is NOT a clean exit and must stay catchable.
-		if _, ok := r.(CleanExit); ok {
-			panic(r)
-		}
-		// A goroutine-fault abort or an interrupt is not recoverable; re-panic so
-		// it reaches Run's recoverPanic.
-		if e, ok := r.(error); ok && (errors.Is(e, ErrGoroutineFault) || errors.Is(e, ErrInterrupted)) {
-			panic(r)
-		}
-		// Genuine native panic; make it catchable by interpreted recover().
-		m.panicking = true
-		m.panicVal = FromReflect(reflect.ValueOf(m.nativePanicValue(rv, in, r)))
-		panicked = true
 	}()
 	switch {
 	case hook != nil && !spread:
@@ -5135,6 +5144,116 @@ func (m *Machine) invokeNative(hook NativeMethodHook, hookRecv, rv reflect.Value
 		}
 		return rv.Call(in), false
 	}
+}
+
+// adoptNativePanic makes r, a Go panic recovered from a native call of rv,
+// the machine's pending mvm panic so an interpreted recover() can catch it.
+// A clean exit, a goroutine-fault abort and an interrupt are re-panicked.
+func (m *Machine) adoptNativePanic(r any, rv reflect.Value, in []reflect.Value) {
+	// An mvm panic that escaped a nested re-entrant Run via a native callback:
+	// re-establish it with its original value so an outer interpreted recover() sees it.
+	if pe, ok := asPanicError(r); ok {
+		m.panicking = true
+		m.panicVal = FromReflect(reflect.ValueOf(pe.Raw))
+		m.stitchBoundary(pe, rv)
+		m.panicInfo = pe // keep the inner run's source pos + mvm stack
+		m.panicReraised = true
+		return
+	}
+	// Clean-exit signal must not be interceptable by recover(); re-panic.
+	// A genuine native panic(err) is NOT a clean exit and must stay catchable.
+	if _, ok := r.(CleanExit); ok {
+		panic(r)
+	}
+	// A goroutine-fault abort or an interrupt is not recoverable; re-panic so
+	// it reaches Run's recoverPanic.
+	if e, ok := r.(error); ok && (errors.Is(e, ErrGoroutineFault) || errors.Is(e, ErrInterrupted)) {
+		panic(r)
+	}
+	// Genuine native panic; make it catchable by interpreted recover().
+	m.panicking = true
+	m.panicVal = FromReflect(reflect.ValueOf(m.nativePanicValue(rv, in, r)))
+}
+
+// The range-over-func iterator runs on the coroutine of an iter.Pull, which
+// re-raises the iterator's panic in the loop's next or stop call. iterNext,
+// iterNext2 and iterStop make such a panic the machine's mvm panic, as for a
+// native call, and report it; mem, fp and ip are the loop's frame, synced into
+// the machine only then, for the panic's stack.
+func (m *Machine) iterNext(mem []Value, fp, ip int) (k reflect.Value, ok, panicked bool) {
+	if e := &m.iterStack[len(m.iterStack)-1]; !e.fn {
+		k, ok = e.next.ref.Interface().(func() (reflect.Value, bool))()
+		return k, ok, false
+	}
+	return m.iterNextFunc(mem, fp, ip)
+}
+
+func (m *Machine) iterNextFunc(mem []Value, fp, ip int) (k reflect.Value, ok, panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.mem, m.fp, m.ip = mem, fp, ip+1
+			m.adoptNativePanic(r, reflect.Value{}, nil)
+			panicked = true
+		}
+	}()
+	k, ok = m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, bool))()
+	return k, ok, false
+}
+
+func (m *Machine) iterNext2(mem []Value, fp, ip int) (k, v reflect.Value, ok, panicked bool) {
+	if e := &m.iterStack[len(m.iterStack)-1]; !e.fn {
+		k, v, ok = e.next.ref.Interface().(func() (reflect.Value, reflect.Value, bool))()
+		return k, v, ok, false
+	}
+	return m.iterNext2Func(mem, fp, ip)
+}
+
+func (m *Machine) iterNext2Func(mem []Value, fp, ip int) (k, v reflect.Value, ok, panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.mem, m.fp, m.ip = mem, fp, ip+1
+			m.adoptNativePanic(r, reflect.Value{}, nil)
+			panicked = true
+		}
+	}()
+	k, v, ok = m.iterStack[len(m.iterStack)-1].next.ref.Interface().(func() (reflect.Value, reflect.Value, bool))()
+	return k, v, ok, false
+}
+
+func (m *Machine) iterStop(mem []Value, fp, ip int) (panicked bool) {
+	if !m.iterStack[len(m.iterStack)-1].fn {
+		m.popIterStop()
+		return false
+	}
+	return m.iterStopFunc(mem, fp, ip)
+}
+
+func (m *Machine) iterStopFunc(mem []Value, fp, ip int) (panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.mem, m.fp, m.ip = mem, fp, ip+1
+			m.adoptNativePanic(r, reflect.Value{}, nil)
+			panicked = true
+		}
+	}()
+	m.popIterStop()
+	return false
+}
+
+// frameHasIters reports whether the frame at fp has active range iterators.
+func (m *Machine) frameHasIters(fp int) bool {
+	return len(m.iterStack) > m.iterBase && m.iterStack[len(m.iterStack)-1].fp >= fp
+}
+
+// iterStopFrame stops the range iterators of the frame at fp, innermost
+// first, and reports whether one panicked (see iterStop).
+func (m *Machine) iterStopFrame(mem []Value, fp, ip int) bool {
+	for m.frameHasIters(fp) {
+		if m.iterStop(mem, fp, ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkNativeCall(rv reflect.Value, in []reflect.Value, slice bool) error {
