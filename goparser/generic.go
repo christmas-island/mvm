@@ -1363,14 +1363,46 @@ func (p *Parser) postfixType(in Tokens) (*mtype.Type, int) {
 		return nil, 0
 
 	case id == lang.Composite:
-		// Composite literal: type is encoded in the token.
+		// Composite literal: type is encoded in the token. Its operands are the
+		// type ident then the elements, so count them: an enclosing call that
+		// takes the literal as an argument splits its operands by these lengths.
 		typeName := t.Str
+		var typ *mtype.Type
 		if s, _, ok := p.Symbols.Get(typeName, p.scope); ok && s.Type != nil {
-			return s.Type, 1
+			typ = s.Type
 		}
-		return nil, 1
+		if n := p.compositeOperandsLen(in[:l], typeName); n > 0 {
+			return typ, 1 + n
+		}
+		return typ, 1
 	}
 	return nil, 0
+}
+
+// compositeOperandsLen returns how many tokens at the end of in make up a
+// composite literal's operands: its opening type ident (whose Str is the
+// literal's typeName) and the elements, each an optional key, a value and a
+// Colon. It returns 0 when an element's length is unknown.
+func (p *Parser) compositeOperandsLen(in Tokens, typeName string) int {
+	n := 0
+	for rest := in; len(rest) > 0; {
+		last := rest[len(rest)-1]
+		switch {
+		case last.Tok == lang.Ident && last.Str == typeName:
+			return n + 1
+		case last.Tok == lang.Colon:
+			rest = rest[:len(rest)-1]
+			n++
+			continue
+		}
+		_, el := p.postfixType(rest)
+		if el == 0 {
+			return 0
+		}
+		rest = rest[:len(rest)-el]
+		n += el
+	}
+	return 0
 }
 
 func (p *Parser) pkgMemberType(pkgPath, member string) *mtype.Type {
