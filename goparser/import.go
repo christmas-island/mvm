@@ -456,6 +456,12 @@ func (p *Parser) importSrc(pkgPath string) (err error) {
 		if isScopedKey(k) {
 			continue
 		}
+		// A bare key left by a nested import (a dot-import binds the imported
+		// names bare) must not shadow this package's own declaration of the
+		// same name: the qualified symbol is the package's export.
+		if _, own := p.Symbols[qualifiedPrefix+k]; own {
+			continue
+		}
 		newKeys = append(newKeys, k)
 		publishValue(pkg.Values, k, s)
 	}
