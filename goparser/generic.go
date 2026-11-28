@@ -178,6 +178,11 @@ func (p *Parser) checkConstraints(tmpl *genericTemplate, typeArgs []*mtype.Type,
 		}
 	}
 	for i, tp := range tmpl.typeParams {
+		// A type parameter of an enclosing generic signature stands for a type
+		// not known yet; its own instantiation checks the concrete type.
+		if p.hasTypeParamPlaceholder(typeArgs[i], nil) {
+			continue
+		}
 		if err := p.checkConstraint(tp.constraint, typeArgs[i], typeArgs, tpArgs, callPos); err != nil {
 			return err
 		}
@@ -487,9 +492,48 @@ func (p *Parser) bindTypeParams(params []typeParam, typeArgs []*mtype.Type) func
 }
 
 func (p *Parser) bindTypeParamPlaceholders(params []typeParam) func() {
-	return p.bindTypeParamSyms(params, func(_ int, tp typeParam) *symbol.Symbol {
-		return &symbol.Symbol{Kind: symbol.Type, Name: tp.name, Type: &mtype.Type{Name: tp.name, Rtype: mtype.AnyRtype}}
+	var phs []*mtype.Type
+	restore := p.bindTypeParamSyms(params, func(_ int, tp typeParam) *symbol.Symbol {
+		ph := &mtype.Type{Name: tp.name, Rtype: mtype.AnyRtype}
+		phs = append(phs, ph)
+		return &symbol.Symbol{Kind: symbol.Type, Name: tp.name, Type: ph}
 	})
+	if p.tpPlaceholders == nil {
+		p.tpPlaceholders = map[*mtype.Type]bool{}
+	}
+	for _, ph := range phs {
+		p.tpPlaceholders[ph] = true
+	}
+	return func() {
+		for _, ph := range phs {
+			delete(p.tpPlaceholders, ph)
+		}
+		restore()
+	}
+}
+
+// hasTypeParamPlaceholder reports whether t is, or is built from, a type
+// parameter placeholder bound by bindTypeParamPlaceholders: a generic type
+// instantiated in a generic signature (Pair[K] in func F[K Ord]() Pair[K]).
+func (p *Parser) hasTypeParamPlaceholder(t *mtype.Type, seen map[*mtype.Type]bool) bool {
+	if t == nil || len(p.tpPlaceholders) == 0 || seen[t] {
+		return false
+	}
+	if p.tpPlaceholders[t] {
+		return true
+	}
+	if seen == nil {
+		seen = map[*mtype.Type]bool{}
+	}
+	seen[t] = true
+	for _, c := range [][]*mtype.Type{{t.ElemType, t.KeyType}, t.Params, t.Returns, t.Fields} {
+		for _, ct := range c {
+			if p.hasTypeParamPlaceholder(ct, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // maxInstDepth bounds the nesting depth of in-progress instantiations.

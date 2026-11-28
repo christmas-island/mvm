@@ -74,6 +74,7 @@ type Parser struct {
 	rangeAssign    Tokens                    // assign-form range per-iteration assigns, stashed for parseFor
 	blockDepth     int                       // nesting depth of function bodies and loops (>0 discards unused expr-statement values)
 	instDepth      int                       // nesting depth of generic instantiations
+	tpPlaceholders map[*mtype.Type]bool      // type-param placeholders bound by bindTypeParamPlaceholders now
 	buildCtx       *buildContext             // build constraint context for file filtering
 	embeds         map[string][]byte         // //go:embed file bytes by canonical var key
 }
