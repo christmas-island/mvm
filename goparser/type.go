@@ -478,6 +478,11 @@ func (p *Parser) parseTypeElems(lt Tokens) ([]mtype.TypeElem, error) {
 func (p *Parser) parseParamTypes(in Tokens, flag typeFlag) (types []*mtype.Type, vars []string, variadic bool, err error) {
 	// Parse from right to left, to allow multiple comma separated parameters of the same type.
 	list := in.Split(lang.Comma)
+	// A trailing comma, as in `func(a, b int,)`, leaves an empty last item;
+	// drop it so len(list) is the parameter count addSymVar indexes from.
+	if n := len(list); n > 1 && len(list[n-1]) == 0 {
+		list = list[:n-1]
+	}
 	// sawTypeOnly tracks whether a previously-parsed (rightward) param had no
 	// name. Mixed `(name type, type)` is invalid in Go: once a type-only param
 	// appears, the rest of the list must be type-only too. This prevents a
