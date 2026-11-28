@@ -1488,8 +1488,9 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 						in[i+np] = mem[sp-narg+1+i].Reflect()
 					}
 					ifaceWB := m.bridgeArgs(in, funcType, rv, np)
-					coerceInterfaceArgs(in, funcType)
-					m.wrapFuncArgs(in, mem[sp-narg+1:sp+1], funcType)
+					spread := c.B&CallSpreadFlag != 0
+					coerceInterfaceArgs(in, funcType, spread)
+					m.wrapFuncArgs(in, mem[sp-narg+1:sp+1], funcType, spread)
 					sp -= narg + 1
 					// Sync mem/fp/ip into the Machine so native funcs that
 					// introspect the interpreter (e.g. the runtime.Callers
@@ -3067,8 +3068,8 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 					for i := range rin {
 						rin[i] = mem[dh-narg-2+i].Reflect()
 					}
-					coerceInterfaceArgs(rin, rv.Type())
-					m.wrapFuncArgs(rin, mem[dh-narg-2:dh-2], rv.Type())
+					coerceInterfaceArgs(rin, rv.Type(), deferSpread(packed))
+					m.wrapFuncArgs(rin, mem[dh-narg-2:dh-2], rv.Type(), deferSpread(packed))
 					// Flag started so a panic inside isn't re-run by panicUnwind.
 					// invokeNative makes the panic catchable by an enclosing
 					// recover() (Go semantics) instead of escaping the VM raw.
@@ -4131,8 +4132,8 @@ func (m *Machine) panicUnwind(mem *[]Value, fp, sp, ip *int, panicAddr int) (boo
 			for i := range rin {
 				rin[i] = (*mem)[dh-narg-2+i].Reflect()
 			}
-			coerceInterfaceArgs(rin, rv.Type())
-			m.wrapFuncArgs(rin, (*mem)[dh-narg-2:dh-2], rv.Type())
+			coerceInterfaceArgs(rin, rv.Type(), deferSpread(packed))
+			m.wrapFuncArgs(rin, (*mem)[dh-narg-2:dh-2], rv.Type(), deferSpread(packed))
 			// A panic here supersedes the in-flight one (Go); invokeNative
 			// captures it as an mvm panic rather than letting it escape raw.
 			m.mem, m.fp, m.ip = *mem, *fp, deferIP+1
@@ -5548,8 +5549,8 @@ func (m *Machine) newGoroutine(fval Value, args []Value, spread bool) (panicked 
 		for i, a := range args {
 			in[i] = a.Reflect()
 		}
-		coerceInterfaceArgs(in, rv.Type())
-		m.wrapFuncArgs(in, args, rv.Type())
+		coerceInterfaceArgs(in, rv.Type(), spread)
+		m.wrapFuncArgs(in, args, rv.Type(), spread)
 		call := rv.Call
 		if spread {
 			in[len(in)-1] = m.unwrapVariadicIface(in[len(in)-1])
@@ -6374,7 +6375,7 @@ func (m *Machine) bridgeArgs(in []reflect.Value, funcType reflect.Type, fn refle
 				continue
 			}
 		}
-		targetType := paramTypeFor(funcType, i)
+		targetType := paramTypeFor(funcType, i, false)
 		if targetType == nil {
 			targetType = mtype.AnyRtype
 		}
@@ -6394,10 +6395,14 @@ func (m *Machine) bridgeArgs(in []reflect.Value, funcType reflect.Type, fn refle
 	return wb
 }
 
-func paramTypeFor(funcType reflect.Type, i int) reflect.Type {
+// paramTypeFor returns the type of in[i] for a call of funcType: past the
+// fixed parameters of a variadic func it is the element type, unless spread
+// says the last argument is the variadic slice itself (f(s...), or arguments
+// the compiler packed with MkSlice).
+func paramTypeFor(funcType reflect.Type, i int, spread bool) reflect.Type {
 	numIn := funcType.NumIn()
 	switch {
-	case funcType.IsVariadic() && i >= numIn-1:
+	case funcType.IsVariadic() && i >= numIn-1 && !spread:
 		return funcType.In(numIn - 1).Elem()
 	case i < numIn:
 		return funcType.In(i)
@@ -6406,13 +6411,13 @@ func paramTypeFor(funcType reflect.Type, i int) reflect.Type {
 	}
 }
 
-func coerceInterfaceArgs(in []reflect.Value, funcType reflect.Type) {
+func coerceInterfaceArgs(in []reflect.Value, funcType reflect.Type, spread bool) {
 	for i, rv := range in {
 		if rv.IsValid() && !rv.CanInterface() {
 			rv = runtype.Exportable(rv)
 			in[i] = rv
 		}
-		paramType := paramTypeFor(funcType, i)
+		paramType := paramTypeFor(funcType, i, spread)
 		if paramType == nil {
 			continue
 		}
@@ -6436,9 +6441,9 @@ func coerceInterfaceArgs(in []reflect.Value, funcType reflect.Type) {
 	}
 }
 
-func (m *Machine) wrapFuncArgs(in []reflect.Value, args []Value, funcType reflect.Type) {
+func (m *Machine) wrapFuncArgs(in []reflect.Value, args []Value, funcType reflect.Type, spread bool) {
 	for i := range in {
-		paramType := paramTypeFor(funcType, i)
+		paramType := paramTypeFor(funcType, i, spread)
 		if paramType == nil || paramType.Kind() != reflect.Func {
 			continue
 		}
