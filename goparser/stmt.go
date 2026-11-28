@@ -515,10 +515,12 @@ func (p *Parser) parseStmt(in Tokens) (out Tokens, err error) {
 			return p.parseLabel(in)
 		}
 		if i := in.Index(lang.Arrow); i > 0 {
-			// Only a send statement (ch <- v) if the arrow precedes any assignment.
+			// Only a send statement (ch <- v) if the arrow precedes any
+			// assignment, including a compound one (s += <-ch).
 			defIdx := in.Index(lang.Define)
 			assIdx := in.Index(lang.Assign)
-			if (defIdx < 0 || i < defIdx) && (assIdx < 0 || i < assIdx) {
+			_, opIdx := indexCompoundAssign(in)
+			if (defIdx < 0 || i < defIdx) && (assIdx < 0 || i < assIdx) && (opIdx < 0 || i < opIdx) {
 				return p.parseChanSend(in, i)
 			}
 		}
