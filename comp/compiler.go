@@ -2427,7 +2427,7 @@ func (c *Compiler) generate(tokens goparser.Tokens) (err error) {
 						}
 					}
 					lhs[i].Type = typ
-					if !lhs[i].NeedsCell() {
+					if !lhs[i].NeedsCell() && freeVarIndex(lhs[i].Name) < 0 {
 						typeIdx := c.typeSym(typ).Index
 						c.fixPtrFnewE(typ, typeIdx)
 						c.emit(t, vm.New, lhs[i].Index, typeIdx)
@@ -2438,6 +2438,12 @@ func (c *Compiler) generate(tokens goparser.Tokens) (err error) {
 					if rhs[i].Type == nil && rhs[i].Name == "nil" {
 						// Typed-nil coerce for concrete nilable LHS types.
 						c.emitNilCoerce(t, rhs[i], lhs[i].Type, 0)
+					}
+					if idx := freeVarIndex(lhs[i].Name); idx >= 0 {
+						// Rebind of a name the closure holds in its heap: a
+						// value receiver (`s, v := s.next()` in a method of s).
+						c.emit(t, vm.HeapSet, idx)
+						continue
 					}
 					if lhs[i].NeedsCell() {
 						// Convert to the declared type so the cell is typed *T, not *int.
