@@ -45,6 +45,7 @@ func Greet() string { return Greeting }
 
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -93,6 +94,7 @@ func Len() int            { return len(nodes) }
 
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -128,6 +130,7 @@ func TestEmbedIfaceMethodChain(t *testing.T) {
 		1 + 1
 	`
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	if _, err := intp.Eval("test", src); err != nil {
 		t.Fatalf("Eval: %v", err)
@@ -253,6 +256,7 @@ func TestEmbeddedMethodAmbiguousSelector(t *testing.T) {
 	for name, decls := range cases {
 		src := "package main\n" + decls + "\nfunc main() { var s S; _ = s.M() }\n"
 		i := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(t, i)
 		i.ImportPackageValues(stdlib.Values)
 		_, err := i.Eval(name+".go", src)
 		if err == nil || !strings.Contains(err.Error(), "ambiguous selector") {
@@ -321,6 +325,7 @@ func TestEmbedIfaceReservedBeforePropagate(t *testing.T) {
 		get()
 	`
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	r, err := intp.Eval("test", src)
 	if err != nil {
@@ -412,6 +417,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -466,6 +472,7 @@ func main() {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -749,6 +756,7 @@ func main() {
 	for iter := range 40 {
 		var stdout, stderr bytes.Buffer
 		i := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(t, i)
 		i.ImportPackageValues(stdlib.Values)
 		i.ImportPackageConsts(stdlib.ConstValues)
 		i.SetIO(os.Stdin, &stdout, &stderr)
@@ -808,6 +816,7 @@ func TestPromotedMethodNilReceiver(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			intp := interp.NewInterpreter(golang.GoSpec)
+			releaseAtEnd(t, intp)
 			intp.ImportPackageValues(stdlib.Values)
 			r, err := intp.Eval(c.name, c.src)
 			if err != nil {

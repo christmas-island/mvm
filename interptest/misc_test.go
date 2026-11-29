@@ -56,6 +56,7 @@ func Lookup(k string) string { return table[k].Foo + table[k].Bar }
 
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &bytes.Buffer{}, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -122,6 +123,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -198,6 +200,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -240,6 +243,7 @@ func (w *capWriter) String() string {
 // call stack of the running interpreter, mid-run, without stopping it.
 func TestRequestStateDump(t *testing.T) {
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	sink := &capWriter{cap: 8192}
 	intp.SetIO(nil, sink, sink)
 
@@ -284,6 +288,7 @@ func TestRequestStateDump(t *testing.T) {
 // and that FormatStats renders the expected header and labels.
 func TestStatsAccumulate(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.AutoImportPackages()
 
@@ -544,6 +549,7 @@ func init() {
 
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -597,6 +603,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -641,6 +648,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)

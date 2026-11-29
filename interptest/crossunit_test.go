@@ -66,6 +66,7 @@ func main() {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -113,6 +114,7 @@ func Pub() int { return newBuffer() }
 		},
 	})
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
 	i.AutoImportPackages()
@@ -154,6 +156,7 @@ func Count() int { return len(tests) }
 		},
 	})
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
 	i.AutoImportPackages()
@@ -202,6 +205,7 @@ func Dep() int { return dep.Lookup.N }
 		},
 	})
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
 	i.AutoImportPackages()
@@ -256,6 +260,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -297,6 +302,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -373,6 +379,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -413,6 +420,7 @@ func main() { fmt.Println(X) }
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -471,6 +479,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -525,6 +534,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -539,6 +549,7 @@ func main() {
 
 func TestFuncNamesMatchesGoIsTest(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	src := `func Test() {}
 func TestFoo() {}
 func Test1() {}
@@ -608,6 +619,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -666,6 +678,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -719,6 +732,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -768,6 +782,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -810,6 +825,7 @@ func Value() int { return selfname }
 		t.Fatal(err)
 	}
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetPkgfs(dir)
 	r, err := i.Eval("t", `import "selfname"; selfname.Value()`+"\n")
@@ -825,6 +841,7 @@ func TestForwardTypeBaseShadowsAutoImport(t *testing.T) {
 	for _, name := range []string{"syntax", "bytes", "sort"} {
 		t.Run(name, func(t *testing.T) {
 			intp := interp.NewInterpreter(golang.GoSpec)
+			releaseAtEnd(t, intp)
 			intp.ImportPackageValues(stdlib.Values)
 			intp.AutoImportPackages() // ambient-bind the short name as a Pkg symbol
 			// Outer's base is declared AFTER Outer, so the base is a forward ref.
@@ -844,6 +861,7 @@ func TestRedeclareVsAutoImport(t *testing.T) {
 	for _, name := range []string{"sort", "bytes", "time"} {
 		t.Run(name, func(t *testing.T) {
 			intp := interp.NewInterpreter(golang.GoSpec)
+			releaseAtEnd(t, intp)
 			intp.ImportPackageValues(stdlib.Values)
 			intp.AutoImportPackages() // ambient-bind sort/bytes/time as Pkg symbols
 			if _, err := intp.Eval("t", "var "+name+" = 42\n"); err != nil {
@@ -908,6 +926,7 @@ func newExtUnitInterp(t *testing.T, files map[string]string) (*interp.Interp, *b
 	})
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &bytes.Buffer{}, &stderr)
 	mfs := modfs.New(modfs.Options{Proxy: url})
@@ -1178,6 +1197,7 @@ func Driver(r *T) {
 func main() {}
 `
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	files := []goparser.PackageSource{{Name: "main.go", Content: src}}
 	for round := 0; round < 3; round++ {
@@ -1211,6 +1231,7 @@ var registered = Helper(3)
 func main() { _ = registered }
 `
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	files := []goparser.PackageSource{{Name: "main.go", Content: src}}
 	// First compile commits its labels (only compile errors roll back); the
@@ -1249,6 +1270,7 @@ func unknown() func(m *M) {
 func main() { _ = unknown() }
 `
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	files := []goparser.PackageSource{{Name: "main.go", Content: src}}
 	for round := 0; round < 3; round++ {
@@ -1297,6 +1319,7 @@ func TestRng(t *testing.T) {
 
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &bytes.Buffer{}, &stderr)
 	mfs := modfs.New(modfs.Options{Proxy: url})
@@ -1320,6 +1343,7 @@ func TestRng(t *testing.T) {
 
 func TestMethodBearingRtypeSharedWithinMachine(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	const src = `
 		type T struct {
@@ -1445,6 +1469,7 @@ func TestExternal(t *testing.T) {
 	url, _ := startFakeProxy(t, remoteModule{path: "example.com/x/lvl", version: "v1.0.0", files: files})
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &bytes.Buffer{}, &stderr)
 	mfs := modfs.New(modfs.Options{Proxy: url})
@@ -1489,6 +1514,7 @@ func Call(p string) (string, error) { return stat(p) }
 		},
 	})
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
 	i.AutoImportPackages()

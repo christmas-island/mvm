@@ -51,6 +51,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageValues(map[string]map[string]reflect.Value{
 		"render": {"Sprintf": reflect.ValueOf(fmt.Sprintf)},
@@ -95,6 +96,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io") // force-interpret io so the sentinel split exists on native too
@@ -142,6 +144,7 @@ func main() {
 	var stdout, stderr bytes.Buffer
 	var sink bytes.Buffer // native *bytes.Buffer has ReadFrom, so io.Copy uses the native ReadFrom path
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io") // force-interpret io so the interp-EOF -> native-sink split exists on native
@@ -183,6 +186,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io", "io/fs", "errors") // force-interpret so the sentinel split exists on native
@@ -228,6 +232,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io", "io/fs", "errors") // force-interpret so the split exists on native
@@ -279,6 +284,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io", "io/fs", "errors") // force-interpret so the split exists on native
@@ -320,6 +326,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("fmt")
@@ -368,6 +375,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.ImportPackageValues(map[string]map[string]reflect.Value{
@@ -421,6 +429,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io", "io/fs", "errors") // force-interpret so the split exists on native
@@ -470,6 +479,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SkipBridges("io", "io/fs", "errors") // force-interpret so the split exists on native
@@ -494,6 +504,7 @@ func TestSynthMethodHostDispatchWhenIdle(t *testing.T) {
 		"func (t tag) String() string { return \"tag!\" }\n" +
 		"tag(3)\n"
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	r, err := i.Eval("idle_dispatch_test.go", src)
 	if err != nil {

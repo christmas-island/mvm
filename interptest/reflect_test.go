@@ -45,6 +45,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -87,6 +88,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -343,6 +345,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -398,6 +401,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -601,6 +605,7 @@ func main() {
 func TestRecursiveStructRtypeStableAcrossCompiles(t *testing.T) {
 	node := func(decl string) reflect.Type {
 		i := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(t, i)
 		if _, err := i.Eval("decl", decl); err != nil {
 			t.Fatal(err)
 		}

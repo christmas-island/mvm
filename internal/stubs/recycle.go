@@ -312,6 +312,20 @@ func (f *freeSlots) put(c *slotClass, n uint32) {
 	f.n.Add(1)
 }
 
+// live returns how many of the pool's consumed slots are not free: neither
+// parked, retired nor swept.
+func (f *freeSlots) live() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	free := int(f.n.Load()) + len(f.swept)
+	for _, key := range f.retired {
+		if key == "" { // a keyed one is parked too
+			free++
+		}
+	}
+	return int(min(f.next.Load(), f.cap)) - free
+}
+
 // staleCallError is the panic value of a shape's trap (see sweep.go).
 type staleCallError struct{ shape string }
 

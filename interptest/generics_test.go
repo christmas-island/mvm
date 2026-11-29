@@ -57,6 +57,7 @@ func main() {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -109,6 +110,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -157,6 +159,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -197,6 +200,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -244,6 +248,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -292,6 +297,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -316,6 +322,7 @@ type Ptr[P *int] struct{ v P }
 func main() { _ = Ptr[*int]{} }
 `
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	if _, err := i.Eval("ptr_type.go", bad); err == nil {
 		t.Errorf("expected error for `type Ptr[P *int]` (gc parses it as an array), got none")
@@ -335,6 +342,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	j := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, j)
 	j.ImportPackageValues(stdlib.Values)
 	j.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := j.Eval("ptr_func.go", good); err != nil {
@@ -387,6 +395,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -436,6 +445,7 @@ func (t Result) All() Seq2[Result, Result] {
 
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -625,6 +635,7 @@ func Use() (int, string) {
 
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &bytes.Buffer{}, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -668,6 +679,7 @@ func Use() int { return Min([]int{3, 1, 2}) }
 
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &bytes.Buffer{}, &stderr)
 	i.SetRemoteFS(modfs.New(modfs.Options{Proxy: url}))
@@ -712,6 +724,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -738,6 +751,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -815,6 +829,7 @@ func main() {
 // A failed unit used to leave max[T] installed, breaking builtin max in every later unit.
 func TestGenericShadowBuiltinRollback(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	if _, err := i.Eval("u1.go", "func max[T any](a []T) (_ T) { return }\nundefinedThing()\n"); err == nil {
 		t.Fatal("unit 1 should not compile")
@@ -890,6 +905,7 @@ func main() {
 // Unit templates have no pkgPath, so redefining a generic used to keep running the previous unit's instance.
 func TestGenericRedefineAcrossUnits(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	if _, err := i.Eval("u1.go", "func Less[T ~int](a, b T) bool { return a < b }\nLess[int](1, 2)\n"); err != nil {
 		t.Fatalf("unit 1: %v", err)

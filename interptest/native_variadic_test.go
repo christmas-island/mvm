@@ -47,6 +47,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageValues(map[string]map[string]reflect.Value{"nat": {
 		"Opt":   reflect.ValueOf((*nvOpt)(nil)),

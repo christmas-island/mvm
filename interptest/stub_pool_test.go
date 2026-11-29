@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/mvm-sh/mvm/internal/stubs"
 	"github.com/mvm-sh/mvm/interp"
 	"github.com/mvm-sh/mvm/lang/golang"
 	"github.com/mvm-sh/mvm/stdlib"
@@ -111,5 +113,26 @@ func main() { sink.Put(T{s: "x"}) }
 	}
 	if got := kept[0].(fmt.Stringer).String(); !strings.Contains(got, "has no handler") {
 		t.Errorf("stale value of a closed interpreter: got %q, want no handler", got)
+	}
+}
+
+// The harness gives back what each test's interpreter took: a suite's slot use
+// does not grow with the number of its tests.
+func TestHarnessReleasesSlots(t *testing.T) {
+	if runtime.GOARCH == "wasm" {
+		t.Skip("stub pools are collapsed to a shared PC on wasm")
+	}
+	before := stubs.SlotsLive("S8")
+	for k := range 3 {
+		t.Run(fmt.Sprint(k), func(t *testing.T) {
+			evalOut(t, "released.go", fmt.Sprintf("package main\n\ntype R%d int\n\n"+
+				"func (r R%d) Len() int { return int(r) }\n\nfunc main() { println(R%d(1).Len()) }\n", k, k, k))
+			if got := stubs.SlotsLive("S8"); got <= before {
+				t.Errorf("%d live S8 slots while the interpreter runs, %d before", got, before)
+			}
+		})
+		if got := stubs.SlotsLive("S8"); got != before {
+			t.Errorf("%d live S8 slots after the test, %d before", got, before)
+		}
 	}
 }

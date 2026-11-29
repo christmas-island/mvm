@@ -126,6 +126,7 @@ func benchDispatch(b *testing.B, src string) {
 		vm.SetForceWordShape(word)
 		defer vm.SetForceWordShape(false)
 		intp := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(b, intp)
 		intp.ImportPackageValues(stdlib.Values)
 		if _, err := intp.Eval("setup", src); err != nil {
 			b.Fatal(err)
@@ -215,6 +216,7 @@ func benchIfaceDispatch(b *testing.B, src string) {
 		vm.SetFusedMethodFrame(fused)
 		defer vm.SetFusedMethodFrame(true)
 		intp := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(b, intp)
 		if _, err := intp.Eval("setup", src); err != nil {
 			b.Fatal(err)
 		}

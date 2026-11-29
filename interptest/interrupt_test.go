@@ -24,6 +24,7 @@ func runInterruptible(t *testing.T, src string, extra ...map[string]map[string]r
 	t.Helper()
 	out := &lockedBuffer{}
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	for _, e := range extra {

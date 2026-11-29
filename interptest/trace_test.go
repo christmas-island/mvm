@@ -17,6 +17,7 @@ import (
 func runTraced(t *testing.T, name, src string, line, op bool) string {
 	t.Helper()
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	var stderr bytes.Buffer
 	i.SetIO(os.Stdin, &stderr, &stderr)

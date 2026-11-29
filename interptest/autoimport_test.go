@@ -14,6 +14,7 @@ import (
 func newAutoImportInterp(t *testing.T) *interp.Interp {
 	t.Helper()
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.AutoImportPackages()
 	return i
@@ -78,6 +79,7 @@ func TestAutoImportCollisionFallback(t *testing.T) {
 	// Collision not covered by the preference table: fewest-segments wins,
 	// ties broken lexically.
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.Packages["a/widget"] = symbol.BinPkg(nil, "a/widget")
 	i.Packages["b/c/widget"] = symbol.BinPkg(nil, "b/c/widget")
 	i.Packages["a/b/widget"] = symbol.BinPkg(nil, "a/b/widget")
@@ -93,6 +95,7 @@ func TestAutoImportCollisionFallback(t *testing.T) {
 
 func TestAutoImportDisabledByDefault(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	if _, err := i.Eval("test", `time.Now()`); err == nil {
 		t.Fatal("expected time.Now() to fail without AutoImportPackages, got nil error")

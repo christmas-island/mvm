@@ -75,3 +75,15 @@ func HighWater() []PoolStat {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
+
+// SlotsLive returns how many slots of the named pool ("S1", "W_pp") hold a
+// method: those consumed less those released and waiting for reuse. Unlike
+// the high-water mark, it counts a reused slot.
+func SlotsLive(name string) int {
+	for _, f := range registeredPools() {
+		if f.name == name {
+			return f.live()
+		}
+	}
+	return 0
+}

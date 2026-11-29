@@ -80,6 +80,7 @@ run()`
 
 func TestRangeFuncEarlyReturnStopsIterator(t *testing.T) {
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	if _, err := intp.Eval("setup", `
 var cleaned bool

@@ -32,6 +32,7 @@ func gen(test etest) func(*testing.T) {
 			t.Skip()
 		}
 		intp := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(t, intp)
 		intp.ImportPackageValues(stdlib.Values)
 		errStr := ""
 		r, e := intp.Eval("test", test.src)
@@ -223,6 +224,7 @@ func TestNumericWidening(t *testing.T) {
 func TestConstConvertFolding(t *testing.T) {
 	count := func(src string) int {
 		intp := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(t, intp)
 		intp.ImportPackageValues(stdlib.Values)
 		if err := intp.Compile("test", src); err != nil {
 			t.Fatalf("compile %q: %v", src, err)
@@ -4052,6 +4054,7 @@ func TestPanic(t *testing.T) {
 // captured at stage time), not just a bare "panic: <val>" line.
 func TestPanicDiagnostics(t *testing.T) {
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	_, err := intp.Eval("test", `
 		func g() { panic("boom") }
@@ -4074,6 +4077,7 @@ func TestPanicDiagnostics(t *testing.T) {
 // a native boundary row, and the interp frames that called sort.Slice.
 func TestPanicDiagnosticsCrossBoundary(t *testing.T) {
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	_, err := intp.Eval("test", `
 		import "sort"
@@ -4496,6 +4500,7 @@ out`
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			intp := interp.NewInterpreter(golang.GoSpec)
+			releaseAtEnd(t, intp)
 			intp.ImportPackageValues(stdlib.Values)
 			r, err := intp.Eval(name, src)
 			if err != nil {
@@ -4534,6 +4539,7 @@ out`
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			intp := interp.NewInterpreter(golang.GoSpec)
+			releaseAtEnd(t, intp)
 			intp.ImportPackageValues(stdlib.Values)
 			r, err := intp.Eval(name, src)
 			if err != nil {
@@ -4585,6 +4591,7 @@ func capture() int {
 }
 capture()`
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	r, err := intp.Eval("frames_field", src)
 	if err != nil {
@@ -4615,6 +4622,7 @@ for skip := 0; skip < 40; skip++ {
 }
 found`
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	r, err := intp.Eval("caller_host", src)
 	if err != nil {
@@ -4632,6 +4640,7 @@ func TestRepl(t *testing.T) {
 	// constants from subsequent Evals.
 	t.Run("stale_data", func(t *testing.T) {
 		intp := interp.NewInterpreter(golang.GoSpec)
+		releaseAtEnd(t, intp)
 		if _, err := intp.Eval("1", "12/5.1"); err != nil {
 			t.Fatal(err)
 		}
@@ -4660,6 +4669,7 @@ func useB() string { return strings.Itoa(42) }
 func main() { print(useA(), " ", useB()) }`},
 	}
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	var out bytes.Buffer
 	intp.SetIO(nil, &out, &out)

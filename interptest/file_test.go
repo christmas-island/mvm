@@ -47,6 +47,7 @@ func runFile(t *testing.T, p string) {
 	var stdout, stderr bytes.Buffer
 
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	// When MVM_TRACE is set, tee stderr to the real stderr so trace
@@ -84,6 +85,7 @@ func runFile(t *testing.T, p string) {
 
 func TestUndefinedVarInitPosition(t *testing.T) {
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	_, err := i.Eval("repro.go", "package main\n\nvar x = undefinedSym\n\nfunc main() { _ = x }\n")
 	if err == nil {
@@ -113,6 +115,7 @@ func main() {
 `
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 	i.SetPkgfs("../_samples/pkg")
 
@@ -141,6 +144,7 @@ func main() {
 func TestNamedTypeNoDerivedAliasing(t *testing.T) {
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 
 	// Order-sensitive (mirrors evalLocalDir's alphabetical walk): the struct's
@@ -199,6 +203,7 @@ func main() {
 `
 	var stdout bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.SetIO(os.Stdin, &stdout, os.Stderr)
 	i.SetPkgfs("../_samples/pkg")
 

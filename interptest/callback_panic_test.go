@@ -31,6 +31,7 @@ func evalCallback(t *testing.T, src string, extra ...map[string]map[string]refle
 	t.Helper()
 	var out bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.ImportPackageConsts(stdlib.ConstValues)
 	for _, e := range extra {

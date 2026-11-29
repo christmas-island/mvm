@@ -69,6 +69,7 @@ func TestPanicErrorShape(t *testing.T) {
 }
 boom()`
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	_, err := intp.Eval("boom.go", src)
 	if err == nil {
@@ -98,6 +99,7 @@ boom()`
 func TestCompileErrorSourceContext(t *testing.T) {
 	src := "func main() {\n\tundef()\n}"
 	intp := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, intp)
 	intp.ImportPackageValues(stdlib.Values)
 	_, err := intp.Eval("prog.go", src)
 	if err == nil {

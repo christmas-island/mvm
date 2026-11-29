@@ -31,6 +31,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -85,6 +86,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -135,6 +137,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -167,6 +170,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
@@ -243,6 +247,7 @@ func main() {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			i := interp.NewInterpreter(golang.GoSpec)
+			releaseAtEnd(t, i)
 			i.ImportPackageValues(stdlib.Values)
 			var stdout, stderr bytes.Buffer
 			i.SetIO(os.Stdin, &stdout, &stderr)
@@ -280,17 +285,18 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
-	before := stubs.SlotsUsedS2()
+	before := stubs.SlotsLive("S2")
 	if _, err := i.Eval("a.go", src); err != nil {
 		t.Fatalf("Eval: %v\nstderr: %s", err, stderr.String())
 	}
 	if got, want := stdout.String(), "[1,2]"; got != want {
 		t.Errorf("stdout = %q, want %q\nstderr: %s", got, want, stderr.String())
 	}
-	if got := stubs.SlotsUsedS2(); runtime.GOARCH != "wasm" && got <= before {
-		t.Errorf("SlotsUsedS2 did not advance (before=%d after=%d); "+
+	if got := stubs.SlotsLive("S2"); runtime.GOARCH != "wasm" && got <= before {
+		t.Errorf("live S2 slots did not advance (before=%d after=%d); "+
 			"synth S2 path was not exercised", before, got)
 	}
 }
@@ -320,17 +326,18 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
-	before := stubs.SlotsUsedS3()
+	before := stubs.SlotsLive("S3")
 	if _, err := i.Eval("a.go", src); err != nil {
 		t.Fatalf("Eval: %v\nstderr: %s", err, stderr.String())
 	}
 	if got, want := stdout.String(), "9"; got != want {
 		t.Errorf("stdout = %q, want %q\nstderr: %s", got, want, stderr.String())
 	}
-	if got := stubs.SlotsUsedS3(); runtime.GOARCH != "wasm" && got <= before {
-		t.Errorf("SlotsUsedS3 did not advance (before=%d after=%d); "+
+	if got := stubs.SlotsLive("S3"); runtime.GOARCH != "wasm" && got <= before {
+		t.Errorf("live S3 slots did not advance (before=%d after=%d); "+
 			"synth S3 path was not exercised", before, got)
 	}
 }
@@ -361,6 +368,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -402,6 +410,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -414,7 +423,7 @@ func main() {
 
 func TestSynthAttachIdempotent(t *testing.T) {
 	if runtime.GOARCH == "wasm" {
-		t.Skip("stub pools are collapsed to a shared PC on wasm; SlotsUsed never advances")
+		t.Skip("stub pools are collapsed to a shared PC on wasm; they are never consumed")
 	}
 	const src = `package main
 
@@ -430,17 +439,18 @@ func main() {
 }
 `
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	var stdout, stderr bytes.Buffer
 	i.SetIO(os.Stdin, &stdout, &stderr)
 
-	before := stubs.SlotsUsedS1()
+	before := stubs.SlotsLive("S1")
 	if _, err := i.Eval("a.go", src); err != nil {
 		t.Fatalf("Eval: %v\nstderr: %s", err, stderr.String())
 	}
-	after := stubs.SlotsUsedS1()
-	if got, want := after-before, uint32(2); got != want {
-		t.Errorf("SlotsUsedS1 delta = %d, want %d (T + *T; alias dedup broken if 4)", got, want)
+	after := stubs.SlotsLive("S1")
+	if got, want := after-before, 2; got != want {
+		t.Errorf("live S1 slots delta = %d, want %d (T + *T; alias dedup broken if 4)", got, want)
 	}
 }
 
@@ -478,6 +488,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -518,6 +529,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -557,6 +569,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -589,6 +602,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -640,6 +654,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("a.go", src); err != nil {
@@ -680,6 +695,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("synth_complex_test.go", src); err != nil {
@@ -732,6 +748,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("synth_float32_iface_test.go", src); err != nil {
@@ -784,6 +801,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval("synth_float32_test.go", src); err != nil {
@@ -798,6 +816,7 @@ func evalNoPanic(t *testing.T, name, src string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	if _, err := i.Eval(name, src); err != nil {
@@ -863,6 +882,7 @@ func main() {
 `
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 

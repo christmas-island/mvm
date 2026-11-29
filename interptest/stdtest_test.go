@@ -55,6 +55,7 @@ func TestInternal(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetTestSourceFS(mapFS)
@@ -100,6 +101,7 @@ func TestUsesInternalStubs(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetTestSourceFS(mapFS)
@@ -144,6 +146,7 @@ func TestUsesReflectlite(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetTestSourceFS(mapFS)
@@ -187,6 +190,7 @@ func TestHello(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values) // so the external test's `import "testing"` resolves
 	i.SetStdlibFS(mirrorFS)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -225,6 +229,7 @@ func TestHello(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values) // so the external test's `import "testing"` resolves
 	i.SetStdlibFS(mirrorFS)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -283,6 +288,7 @@ func TestExternal(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetStdlibFS(mirrorFS)
 	i.SetIO(os.Stdin, &stdout, &stderr)
@@ -321,6 +327,7 @@ func TestBad(t *testing.T) {}
 
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, os.Stdout, &stderr)
 	i.SetTestSourceFS(mapFS)
@@ -373,6 +380,7 @@ func TestOverlaySymbols(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(vals)
 	i.SetIO(os.Stdin, &stdout, &stderr)
 	i.SetTestSourceFS(mapFS)
@@ -408,6 +416,7 @@ func MvmShouldNotSeeMe() {}
 	}
 	var stderr bytes.Buffer
 	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
 	i.ImportPackageValues(stdlib.Values)
 	i.SetIO(os.Stdin, os.Stdout, &stderr)
 	i.SetTestSourceFS(mapFS)
