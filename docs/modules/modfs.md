@@ -96,8 +96,8 @@ be worse than a clear error).
 
 A loaded `module` is a pair:
 
-- `files map[string][]byte` -- relative path within the module to file
-  bytes.
+- `files map[string]*moduleFile` -- relative path within the module to the
+  file: its zip entry until it is first read, its bytes from then on.
 - `dirEntries map[string][]fs.DirEntry` -- directory path to a sorted
   slice of children.
 
@@ -107,10 +107,20 @@ to record (parent, child, isDir) tuples for `dirEntries`. Sorting
 happens once at parse time so `ReadDir` returns entries in a stable
 order without resorting.
 
+A module installed with `Inject` or `InjectFallback` is indexed only.
+`Open` decompresses a file the first time and keeps the bytes; listings and `Stat` use the sizes in the zip's index.
+The embedded std module is 10 MiB of source of which most programs read nothing, and decompressing it all took about 42 ms and 10 MiB of heap at the first interpreter.
+Keeping what was read makes a later interpreter that loads the same packages as fast as before, and costs at most what decompressing everything did.
+The module refers to the caller's zip bytes, which must not change, and a corrupt entry shows as an error from `Open`.
+`InflateStats` counts what was decompressed.
+
+A fetched module is decompressed whole, so that a corrupt download does not resolve at all and its zip can be collected.
+
 ### Concurrency
 
 A single `sync.Mutex` guards all maps and is held for the duration of
-each `locate` call, including the HTTP fetch. The interpreter parser is
+each `locate` call, including the HTTP fetch.
+A file is decompressed under a mutex of its own, after `locate`. The interpreter parser is
 single-threaded, so contention is not a concern. Concurrent use from
 multiple parsers would serialize fetches; addressing that would require
 per-module-path locking (a `singleflight.Group` would do).
@@ -126,9 +136,9 @@ encounter, then zero on retries.
 
 `Inject` parses the supplied zip via the same `newModule` used for
 proxy fetches, then takes `f.mu` only to insert into `f.modules` and
-clear any stale negative-cache entry for `modPath`. The zip parse runs
-outside the lock, so injection of a 30-50 KB stdlib zip does not
-serialize against concurrent `locate` calls.
+clear any stale negative-cache entry for `modPath`. Reading the zip's index
+runs outside the lock, so injection does not serialize against concurrent
+`locate` calls.
 
 `Offline` short-circuits `fetchModulePath` immediately after the
 modules-cache hit: a cache miss in offline mode returns `fs.ErrNotExist`

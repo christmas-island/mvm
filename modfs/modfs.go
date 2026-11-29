@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,6 +55,9 @@ type FS struct {
 	missing  map[string]struct{} // module-path candidates known to be absent
 	stats    NetStats            // proxy traffic counters; guarded by mu
 	cache    CacheStats          // disk-cache counters; guarded by mu
+
+	inflatedFiles atomic.Int64
+	inflatedBytes atomic.Int64
 }
 
 // NetStats summarizes the network work performed by an FS instance.
@@ -85,6 +89,17 @@ func (f *FS) CacheStats() CacheStats {
 	return f.cache
 }
 
+// InflateStats counts the module files decompressed so far.
+type InflateStats struct {
+	Files int64
+	Bytes int64
+}
+
+// InflateStats returns a snapshot of the decompression counters.
+func (f *FS) InflateStats() InflateStats {
+	return InflateStats{Files: f.inflatedFiles.Load(), Bytes: f.inflatedBytes.Load()}
+}
+
 // CloseIdleConnections closes keep-alive proxy connections held by the HTTP client's transport.
 func (f *FS) CloseIdleConnections() {
 	if f.client == nil {
@@ -113,8 +128,50 @@ func (c *countingReader) Read(p []byte) (int, error) {
 
 // module is a loaded module with files indexed by relative path.
 type module struct {
-	files      map[string][]byte        // path within module -> file bytes
+	files      map[string]*moduleFile   // path within module -> file
 	dirEntries map[string][]fs.DirEntry // dir path within module -> entries (sorted)
+}
+
+// moduleFile is a file of a module, decompressed when first read.
+type moduleFile struct {
+	size int64
+
+	mu   sync.Mutex // held while decompressing
+	zf   *zip.File  // nil once data is set
+	data []byte
+}
+
+// read returns the contents, which the caller must not modify.
+func (m *moduleFile) read(f *FS) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.zf != nil {
+		data, err := f.inflate(m.zf)
+		if err != nil {
+			return nil, err
+		}
+		m.data, m.zf = data, nil
+	}
+	return m.data, nil
+}
+
+// maxPrealloc bounds the buffer sized from a zip entry's header alone.
+const maxPrealloc = 1 << 20
+
+func (f *FS) inflate(zf *zip.File) ([]byte, error) {
+	rc, err := zf.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	// bytes.Buffer grows unless MinRead bytes are left when it meets EOF.
+	buf := bytes.NewBuffer(make([]byte, 0, min(zf.UncompressedSize64, maxPrealloc)+bytes.MinRead))
+	if _, err := buf.ReadFrom(rc); err != nil {
+		return nil, err
+	}
+	f.inflatedFiles.Add(1)
+	f.inflatedBytes.Add(int64(buf.Len()))
+	return buf.Bytes(), nil
 }
 
 // New returns an FS configured from opts.
@@ -141,8 +198,10 @@ func New(opts Options) *FS {
 }
 
 // Inject installs a pre-fetched module into the in-memory cache.
+// It reads the zip's index only; a file is decompressed when it is first opened.
+// So zipBytes must not be modified afterwards, and Open reports a corrupt entry.
 func (f *FS) Inject(modPath, version string, zipBytes []byte) error {
-	mod, err := newModule(modPath, version, zipBytes)
+	mod, err := f.newModule(modPath, version, zipBytes, false)
 	if err != nil {
 		return err
 	}
@@ -156,8 +215,9 @@ func (f *FS) Inject(modPath, version string, zipBytes []byte) error {
 // InjectFallback installs a module consulted only when normal resolution fails,
 // for trimmed copies that would otherwise hide the real module's other packages.
 // It leaves missing alone: a fallback does not make the real module reachable.
+// Like Inject, it decompresses a file when it is first opened.
 func (f *FS) InjectFallback(modPath, version string, zipBytes []byte) error {
-	mod, err := newModule(modPath, version, zipBytes)
+	mod, err := f.newModule(modPath, version, zipBytes, false)
 	if err != nil {
 		return err
 	}
@@ -169,17 +229,15 @@ func (f *FS) InjectFallback(modPath, version string, zipBytes []byte) error {
 
 // Open implements fs.FS. The name is an import path or a path inside one.
 func (f *FS) Open(name string) (fs.File, error) {
-	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
-	}
-	if name == "." {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
-	}
-	mod, sub, err := f.locate(name)
+	mod, sub, err := f.resolve(name)
 	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+		return nil, err
 	}
-	if data, ok := mod.files[sub]; ok {
+	if mf, ok := mod.files[sub]; ok {
+		data, err := mf.read(f)
+		if err != nil {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+		}
 		return &file{
 			Reader: bytes.NewReader(data),
 			info:   &fileInfo{name: path.Base(sub), size: int64(len(data))},
@@ -191,14 +249,34 @@ func (f *FS) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// Stat implements fs.StatFS.
+// resolve finds the module serving name and the path within it.
+func (f *FS) resolve(name string) (*module, string, error) {
+	if !fs.ValidPath(name) {
+		return nil, "", &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	if name == "." {
+		return nil, "", &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	mod, sub, err := f.locate(name)
+	if err != nil {
+		return nil, "", &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	return mod, sub, nil
+}
+
+// Stat implements fs.StatFS. It does not decompress the file.
 func (f *FS) Stat(name string) (fs.FileInfo, error) {
-	fi, err := f.Open(name)
+	mod, sub, err := f.resolve(name)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = fi.Close() }()
-	return fi.Stat()
+	if mf, ok := mod.files[sub]; ok {
+		return &fileInfo{name: path.Base(sub), size: mf.size}, nil
+	}
+	if _, ok := mod.dirEntries[sub]; ok {
+		return &fileInfo{name: path.Base(sub), isDir: true}, nil
+	}
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
 // ReadDir implements fs.ReadDirFS.
@@ -457,7 +535,7 @@ func (f *FS) fetchLatest(modPath string) (string, error) {
 
 func (f *FS) fetchModule(modPath, version string) (*module, error) {
 	if data, ok := f.readCachedZip(modPath, version); ok {
-		return newModule(modPath, version, data)
+		return f.newModule(modPath, version, data, true)
 	}
 	if f.offline {
 		return nil, fs.ErrNotExist
@@ -479,7 +557,7 @@ func (f *FS) fetchModule(modPath, version string) (*module, error) {
 		return nil, err
 	}
 	f.writeCachedZip(modPath, version, data)
-	return newModule(modPath, version, data)
+	return f.newModule(modPath, version, data, true)
 }
 
 func zipCacheRel(modPath, version string) (string, bool) {
@@ -591,13 +669,16 @@ func writeFileAtomic(name string, data []byte) error {
 	return nil
 }
 
-func newModule(modPath, version string, zipBytes []byte) (*module, error) {
+// newModule indexes a module zip. eager decompresses every file now, so that a
+// corrupt download fails as a whole and its zip can be collected; otherwise each
+// is decompressed when first opened, and the module refers to zipBytes.
+func (f *FS) newModule(modPath, version string, zipBytes []byte, eager bool) (*module, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
 		return nil, fmt.Errorf("modfs: zip %s@%s: %w", modPath, version, err)
 	}
 	prefix := modPath + "@" + version + "/"
-	files := map[string][]byte{}
+	files := map[string]*moduleFile{}
 	// dir -> name -> isDir; later turned into sorted dirEntries.
 	children := map[string]map[string]bool{"": {}}
 
@@ -609,16 +690,13 @@ func newModule(modPath, version string, zipBytes []byte) (*module, error) {
 		if rel == "" || strings.HasSuffix(rel, "/") {
 			continue
 		}
-		rc, err := zf.Open()
-		if err != nil {
-			return nil, err
+		mf := &moduleFile{size: int64(zf.UncompressedSize64), zf: zf}
+		if eager {
+			if _, err := mf.read(f); err != nil {
+				return nil, err
+			}
 		}
-		data, err := io.ReadAll(rc)
-		_ = rc.Close()
-		if err != nil {
-			return nil, err
-		}
-		files[rel] = data
+		files[rel] = mf
 
 		// Walk parents and record (parent, child, isDir) tuples.
 		cur := rel
@@ -659,7 +737,7 @@ func newModule(modPath, version string, zipBytes []byte) (*module, error) {
 			}
 			var size int64
 			if !isDir {
-				size = int64(len(files[full]))
+				size = files[full].size
 			}
 			entries = append(entries, &dirEntry{
 				name:  name,

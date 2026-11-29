@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -364,6 +367,167 @@ func TestInject(t *testing.T) {
 	// Non-injected lookup must fail fast in offline mode.
 	if _, err := fs.ReadFile(f, "github.com/other/mod/x.go"); err == nil {
 		t.Error("expected ErrNotExist for non-injected module in offline mode")
+	}
+}
+
+// Nothing but reading a file decompresses it, and only the first time.
+func TestInjectInflatesOnFirstOpen(t *testing.T) {
+	const mod = "example.com/std"
+	files := map[string]string{
+		"go.mod":       "module example.com/std\n",
+		"a/a.go":       "package a\n",
+		"a/b/b.go":     "package b\n" + strings.Repeat("// filler\n", 1000),
+		"a/b/empty.go": "",
+	}
+	zipBytes, err := buildZip(mod, "v1.0.0", files)
+	if err != nil {
+		t.Fatalf("buildZip: %v", err)
+	}
+	f := New(Options{Offline: true})
+	if err := f.Inject(mod, "v1.0.0", zipBytes); err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+
+	seen := 0
+	err = fs.WalkDir(f, mod, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		seen++
+		want := int64(len(files[strings.TrimPrefix(p, mod+"/")]))
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		st, err := fs.Stat(f, p)
+		if err != nil {
+			return err
+		}
+		if info.Size() != want || st.Size() != want || st.Name() != d.Name() || st.IsDir() {
+			t.Errorf("%s: entry size %d, stat %s size %d, want size %d", p, info.Size(), st.Name(), st.Size(), want)
+		}
+		return nil
+	})
+	if err != nil || seen != len(files) {
+		t.Fatalf("WalkDir: %v, %d files, want %d", err, seen, len(files))
+	}
+	for _, p := range []string{mod + "/nosuch", mod + "/a/nosuch.go", mod + "/a/a.go/x"} {
+		if _, err := fs.Stat(f, p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Stat(%s) = %v, want ErrNotExist", p, err)
+		}
+		if _, err := f.Open(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Open(%s) = %v, want ErrNotExist", p, err)
+		}
+	}
+	if st := f.InflateStats(); st != (InflateStats{}) {
+		t.Errorf("decompressed %+v before any file was opened", st)
+	}
+
+	for range 2 {
+		data, err := fs.ReadFile(f, mod+"/a/b/b.go")
+		if err != nil || string(data) != files["a/b/b.go"] {
+			t.Fatalf("read b.go: %v, %d bytes", err, len(data))
+		}
+		// ReadFile's result belongs to the caller.
+		clear(data)
+		if data, err := fs.ReadFile(f, mod+"/a/b/empty.go"); err != nil || len(data) != 0 {
+			t.Fatalf("read empty.go: %v, %q", err, data)
+		}
+	}
+	want := InflateStats{Files: 2, Bytes: int64(len(files["a/b/b.go"]))}
+	if st := f.InflateStats(); st != want {
+		t.Errorf("decompressed %+v, want %+v", st, want)
+	}
+}
+
+// Run with -race.
+func TestInjectConcurrentOpen(t *testing.T) {
+	const mod, nfiles = "example.com/std", 40
+	files := map[string]string{}
+	for n := range nfiles {
+		files[fmt.Sprintf("p%d/f.go", n)] = fmt.Sprintf("package p%d\n%s", n, strings.Repeat("// x\n", n*100))
+	}
+	zipBytes, err := buildZip(mod, "v1.0.0", files)
+	if err != nil {
+		t.Fatalf("buildZip: %v", err)
+	}
+	f := New(Options{Offline: true})
+	if err := f.Inject(mod, "v1.0.0", zipBytes); err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for name, want := range files {
+				data, err := fs.ReadFile(f, mod+"/"+name)
+				if err != nil || string(data) != want {
+					t.Errorf("read %s: %v, %d bytes, want %d", name, err, len(data), len(want))
+				}
+				if st, err := fs.Stat(f, mod+"/"+name); err != nil || st.Size() != int64(len(want)) {
+					t.Errorf("stat %s: %v", name, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if st := f.InflateStats(); st.Files != nfiles {
+		t.Errorf("decompressed %d files, want %d", st.Files, nfiles)
+	}
+}
+
+// corruptZip is a module zip where the contents of bad.go fail the checksum.
+func corruptZip(t *testing.T, mod, ver string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"good.go", "bad.go"} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: mod + "@" + ver + "/" + name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(w, "package "+strings.TrimSuffix(name, ".go")+"\n")
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	z := buf.Bytes()
+	i := bytes.Index(z, []byte("package bad"))
+	z[i] ^= 0xff
+	return z
+}
+
+func TestInjectCorruptEntry(t *testing.T) {
+	const mod = "example.com/std"
+	f := New(Options{Offline: true})
+	if err := f.Inject(mod, "v1.0.0", corruptZip(t, mod, "v1.0.0")); err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+	for range 2 {
+		_, err := f.Open(mod + "/bad.go")
+		var pe *fs.PathError
+		if !errors.Is(err, zip.ErrChecksum) || !errors.As(err, &pe) || pe.Path != mod+"/bad.go" {
+			t.Errorf("Open(bad.go) = %v, want a PathError for ErrChecksum", err)
+		}
+	}
+	if data, err := fs.ReadFile(f, mod+"/good.go"); err != nil || string(data) != "package good\n" {
+		t.Errorf("read good.go: %v, %q", err, data)
+	}
+}
+
+// A corrupt download is an unresolvable module, not a partly readable one.
+func TestFetchedCorruptEntry(t *testing.T) {
+	const mod = "example.com/foo"
+	root := t.TempDir()
+	zp := filepath.Join(root, filepath.FromSlash(mod+"/@v/v1.0.0.zip"))
+	if err := os.MkdirAll(filepath.Dir(zp), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zp, corruptZip(t, mod, "v1.0.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := New(Options{Offline: true, ReadDirs: []string{root}})
+	if _, err := f.Open(mod + "/good.go"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open(good.go) = %v, want ErrNotExist", err)
 	}
 }
 
