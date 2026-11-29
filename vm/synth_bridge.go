@@ -573,7 +573,12 @@ func callMethod(
 ) ([]reflect.Value, error) {
 	ifc := Iface{Typ: ifcType, Val: FromReflect(rv)}
 	if method.EmbedIface {
-		return m.callEmbedIface(ifc, method, name, methodSig, args)
+		out, err := m.callEmbedIface(ifc, method, name, methodSig, args)
+		if err == ErrGoexit { //nolint:errorlint // returned as is
+			Goexit()
+			return zeroResults(methodSig), nil
+		}
+		return out, err
 	}
 	if method.Index < 0 && method.Path != nil {
 		return m.callPromotedConcrete(rv, name, method.Path, methodSig, args)
@@ -596,10 +601,14 @@ func callMethod(
 		// turn an error into zero results.
 		panic(err)
 	}
+	if err == ErrGoexit { //nolint:errorlint // returned as is
+		Goexit()
+		return zeroResults(methodSig), nil
+	}
 	if isProgramPanic(err) {
 		// Raise the program's panic (or os.Exit) here too: a panic in a
 		// method native code calls propagates through it, as in Go.
-		rs.raiseCallback(err)
+		runner.raiseRun(err)
 		return zeroResults(methodSig), nil
 	}
 	return out, err

@@ -119,8 +119,7 @@ func raiseCallback(life *lifetime, fault *goroutineFault, err error) {
 	panic(err)
 }
 
-func (m *Machine) raiseCallback(err error)      { raiseCallback(m.life, m.fault, err) }
-func (rs *runnerState) raiseCallback(err error) { raiseCallback(rs.life, rs.fault, err) }
+func (m *Machine) raiseCallback(err error) { raiseCallback(m.life, m.fault, err) }
 
 // recoveringFrames are standard-library functions that recover a panic in
 // code they call and go on, or hand it to another goroutine: a panic beneath

@@ -51,6 +51,7 @@ func patchRuntime(_ *vm.Machine, values map[string]vm.Value) {
 		}
 		return mvmCaller(active, skip)
 	}))
+	values["Goexit"] = vm.FromReflect(reflect.ValueOf(vm.Goexit))
 	values["FuncForPC"] = vm.FromReflect(reflect.ValueOf(mvmFuncForPC))
 	values["CallersFrames"] = vm.FromReflect(reflect.ValueOf(mvmCallersFrames))
 	// CallersFrames returns *mvmFrames, so a `*runtime.Frames` field or variable

@@ -414,7 +414,10 @@ type Machine struct {
 	panicVal      Value       // value passed to panic()
 	panicInfo     *PanicError // (source pos + mvm stack) captured at panic before unwind
 	panicReraised bool        // panicInfo was adopted from a re-entrant run via invokeNative
-	goexiting     bool        // true while unwinding due to runtime.Goexit (recover sees no panic)
+	loopPanicked  bool        // a Go panic, not a Goexit, is leaving runLoop
+	gx            goexitState // runtime.Goexit in progress (goexit.go)
+	goexitPanic   bool        // the last Run ended with a panic raised during a Goexit
+	goroutine     bool        // the machine of an interpreted go statement
 
 	baseCodeLen int  // len(code) before Run() appends sentinel instructions
 	running     bool // a Run is active; re-entrant runs keep it set
@@ -1000,12 +1003,6 @@ func (m *Machine) posPrefix(pos Pos) string {
 	return ""
 }
 
-// goexitFuncPC is the code pointer of runtime.Goexit, used to intercept a
-// direct interpreted call so the VM unwinds its own frame chain (running
-// interpreted defers) instead of letting native Goexit kill the goroutine
-// with the VM defers unran.
-var goexitFuncPC = reflect.ValueOf(runtime.Goexit).Pointer()
-
 const heapSavedFlag = uint64(1) << 63
 
 // CallSpreadFlag is set in the B operand of Call to indicate a spread call
@@ -1075,9 +1072,18 @@ func (m *Machine) Run() (err error) {
 	// returned or panicked: a callback the interrupt cut short returned zero
 	// results, so what the code did after it is not to be trusted. Deferred
 	// first so it runs after recoverPanic.
+	var goexitErr error
 	defer func() {
-		if m.Interrupted() {
+		switch {
+		case m.Interrupted():
 			err = ErrInterrupted
+		case goexitErr == nil:
+		case m.goroutine && m.fault != nil:
+			m.fault.record(goexitErr)
+		default:
+			// A deferred call run for a native Goexit panicked: the panic goes
+			// on through the native frames the Goexit is unwinding.
+			m.raiseCallback(goexitErr)
 		}
 	}()
 	defer m.recoverPanic(&err)
@@ -1092,6 +1098,13 @@ func (m *Machine) Run() (err error) {
 	}
 	prev := SetActiveMachine(m)
 	defer SetActiveMachine(prev)
+	if m.trampBase == 0 { // not a runner's or a goroutine's: the embedder's
+		cell := goroutineCell()
+		cell.hostRuns++
+		defer func() { cell.hostRuns-- }()
+	}
+	savedGoexit := m.gx
+	m.gx = goexitState{}
 
 	// Isolate this Run's range iterators from an outer (re-entrant) Run's:
 	// raise the floor, then on exit drop any this Run leaked and restore it.
@@ -1135,6 +1148,9 @@ func (m *Machine) Run() (err error) {
 	traceFlags := m.traceFlags
 
 	defer func() {
+		goexitErr = m.gx.err
+		m.goexitPanic = m.gx.active && m.panicking
+		m.gx = savedGoexit
 		if sentAppended {
 			m.code = m.code[:sentBase]
 		}
@@ -1142,15 +1158,7 @@ func (m *Machine) Run() (err error) {
 		m.running = wasRunning
 	}()
 
-	// Re-enter the dispatch loop each time it converts a catchable runtime
-	// panic from an interpreted opcode into an mvm panic (done=false: m.ip
-	// was staged at the unwind sentinel, so defers and recover() run).
-	for {
-		done, lerr := m.runLoop(traceFlags, panicAddr, deferRetAddr, deferRetBits)
-		if done {
-			return lerr
-		}
-	}
+	return m.dispatch(traceFlags, panicAddr, deferRetAddr, deferRetBits)
 }
 
 // runtime.errorString/plainError are unexported; trigger the real panics to reuse them.
@@ -1256,7 +1264,13 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 	defer func() {
 		m.mem, m.ip, m.fp = mem[:sp+1], ip, fp
 		if r := recover(); r != nil {
+			if isGoexitSignal(r) && !m.Interrupted() {
+				m.startGoexit(fp)
+				m.ip = panicAddr
+				return
+			}
 			if !opPanicCatchable(r) {
+				m.loopPanicked = true
 				panic(r)
 			}
 			m.panicking = true
@@ -1466,12 +1480,12 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 					m.heap = []*Value{cell}
 					nip = codeAddr
 				} else if rv.Kind() == reflect.Func {
-					if rv.Pointer() == goexitFuncPC {
+					if isGoexitFunc(rv) {
 						// runtime.Goexit: unwind this goroutine's interpreted frame
 						// chain running its defers, then terminate. recover() in a
 						// defer sees no panic and returns nil (Go semantics).
 						sp -= narg + 1
-						m.goexiting = true
+						m.startGoexit(fp)
 						ip = m.panicAddr()
 						continue
 					}
@@ -2626,6 +2640,13 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 					seq = v.Seq()
 				}
 			}
+			if c.B != 0 && beneathHostRun() {
+				inner := seq
+				seq = func(yield func(reflect.Value) bool) {
+					defer markCoroutine()()
+					inner(yield)
+				}
+			}
 			next, stop := iter.Pull(seq)
 			m.iterStack = append(m.iterStack, iterEntry{fp: fp, next: ValueOf(next), stop: ValueOf(stop), fn: c.B != 0})
 			sp -= int(c.A>>1) + 1 // drop the n dead loop-var values + the subject
@@ -2646,6 +2667,13 @@ func (m *Machine) runLoop(traceFlags uint8, panicAddr, deferRetAddr int, deferRe
 				// No Seq-vs-Seq2 adapter needed here (unlike Pull): two iteration
 				// variables require a yield arity of 2, so the func is always a Seq2.
 				seq2 = v.Seq2()
+			}
+			if c.B != 0 && beneathHostRun() {
+				inner := seq2
+				seq2 = func(yield func(_, _ reflect.Value) bool) {
+					defer markCoroutine()()
+					inner(yield)
+				}
 			}
 			next, stop := iter.Pull2(seq2)
 			m.iterStack = append(m.iterStack, iterEntry{fp: fp, next: ValueOf(next), stop: ValueOf(stop), fn: c.B != 0})
@@ -4079,12 +4107,17 @@ func (m *Machine) deferRet(mem []Value, fp, sp int) ([]Value, int, int) {
 func (m *Machine) panicUnwind(mem *[]Value, fp, sp, ip *int, panicAddr int) (bool, error) {
 	deferRetBits := uint64(panicAddr - 1)
 	*mem = (*mem)[:*sp+1]
+	m.gx.fp = min(m.gx.fp, *fp)
+	if m.gx.at(*fp) && m.iterStopFrame(*mem, *fp, *ip) {
+		// A Goexit in a range-over-func loop's body ends the iterator before
+		// the function's deferred calls run; the iterator panicked.
+		m.stageUnwindAt(*ip, *fp, *mem)
+	}
 	if *fp == 0 {
 		// Top-level: no call frame to unwind.
 		m.mem, m.ip, m.fp = *mem, 0, 0
-		if m.goexiting && !m.panicking {
-			m.goexiting = false
-			return true, nil // goroutine terminated cleanly
+		if m.gx.active && !m.panicking {
+			return true, ErrGoexit
 		}
 		return true, m.escapeErr()
 	}
@@ -4114,6 +4147,10 @@ func (m *Machine) panicUnwind(mem *[]Value, fp, sp, ip *int, panicAddr int) (boo
 				// defer panic(arg) reached while already unwinding: the new panic
 				// value replaces the current one; unwinding then resumes.
 				m.panicVal = m.effectivePanicVal((*mem)[dh-narg-2])
+				if !m.panicking { // unwinding for a Goexit
+					m.panicking = true
+					m.panicInfo = m.capturePanicAt(deferIP, *fp, *mem, m.panicRaw())
+				}
 				return popDefer()
 			}
 			m.execBuiltinDeferred(Op(funcVal.num), dh-narg-2, narg, *mem)
@@ -4134,6 +4171,8 @@ func (m *Machine) panicUnwind(mem *[]Value, fp, sp, ip *int, panicAddr int) (boo
 			}
 			coerceInterfaceArgs(rin, rv.Type(), deferSpread(packed))
 			m.wrapFuncArgs(rin, (*mem)[dh-narg-2:dh-2], rv.Type(), deferSpread(packed))
+			// Flag started so a Goexit inside does not run it again.
+			(*mem)[dh-2].num |= deferStartedFlag
 			// A panic here supersedes the in-flight one (Go); invokeNative
 			// captures it as an mvm panic rather than letting it escape raw.
 			m.mem, m.fp, m.ip = *mem, *fp, deferIP+1
@@ -4175,7 +4214,7 @@ func (m *Machine) panicUnwind(mem *[]Value, fp, sp, ip *int, panicAddr int) (boo
 		return false, nil
 	}
 	// No more defers in this frame.
-	if !m.panicking && !m.goexiting {
+	if !m.panicking && !m.gx.at(*fp) {
 		// Recovered: produce the result values and tear down the frame.
 		retIPInfo := (*mem)[*fp-2].num
 		nret := int((retIPInfo >> 32) & retNretMask)
@@ -4206,9 +4245,8 @@ func (m *Machine) panicUnwind(mem *[]Value, fp, sp, ip *int, panicAddr int) (boo
 	if *fp == 0 {
 		// Top of stack.
 		m.mem, m.ip, m.fp = *mem, 0, 0
-		if m.goexiting && !m.panicking {
-			m.goexiting = false
-			return true, nil // goroutine terminated cleanly
+		if m.gx.active && !m.panicking {
+			return true, ErrGoexit
 		}
 		return true, m.escapeErr()
 	}
@@ -5120,31 +5158,40 @@ func (m *Machine) unwrapVariadicIface(last reflect.Value) reflect.Value {
 
 // invokeNative runs a native func/method call, recovering any Go panic.
 func (m *Machine) invokeNative(hook NativeMethodHook, hookRecv, rv reflect.Value, in []reflect.Value, spread bool) (out []reflect.Value, panicked bool) {
+	returned := false
 	defer func() {
 		if r := recover(); r != nil {
 			m.adoptNativePanic(r, rv, in)
 			panicked = true
+		} else if !returned {
+			m.clearPanic() // a native Goexit abandons the panic in flight
 		}
 	}()
 	switch {
 	case hook != nil && !spread:
-		return hook(m, hookRecv, in), false
+		out = hook(m, hookRecv, in)
 	case spread:
 		if err := checkNativeCall(rv, in, true); err != nil {
 			panic(err)
 		}
 		// For spread calls (f(s...)), unwrap Iface values inside the variadic slice and use CallSlice.
 		in[len(in)-1] = m.unwrapVariadicIface(in[len(in)-1])
-		return rv.CallSlice(in), false
+		out = rv.CallSlice(in)
 	default:
-		if out, ok := interceptReflectCtor(rv, in); ok {
-			return out, false
+		var ok bool
+		if out, ok = interceptReflectCtor(rv, in); ok {
+			break
 		}
 		if err := checkNativeCall(rv, in, false); err != nil {
 			panic(err)
 		}
-		return rv.Call(in), false
+		out = rv.Call(in)
 	}
+	if m.gx.pending {
+		panic(goexitSignal{}) // native code recovered it: the Goexit goes on
+	}
+	returned = true
+	return out, false
 }
 
 // adoptNativePanic makes r, a Go panic recovered from a native call of rv,
@@ -5154,6 +5201,9 @@ func (m *Machine) adoptNativePanic(r any, rv reflect.Value, in []reflect.Value) 
 	// An mvm panic that escaped a nested re-entrant Run via a native callback:
 	// re-establish it with its original value so an outer interpreted recover() sees it.
 	if pe, ok := asPanicError(r); ok {
+		if m.gx.pending {
+			m.startGoexit(m.fp) // raised as a Goexit unwound the native frames
+		}
 		m.panicking = true
 		m.panicVal = FromReflect(reflect.ValueOf(pe.Raw))
 		m.stitchBoundary(pe, rv)
@@ -5170,6 +5220,11 @@ func (m *Machine) adoptNativePanic(r any, rv reflect.Value, in []reflect.Value) 
 	// it reaches Run's recoverPanic.
 	if e, ok := r.(error); ok && (errors.Is(e, ErrGoroutineFault) || errors.Is(e, ErrInterrupted)) {
 		panic(r)
+	}
+	// A Goexit on its way to the interpreted frames, or what native code made
+	// of it: runLoop unwinds them.
+	if isGoexitSignal(r) || m.gx.pending {
+		panic(goexitSignal{})
 	}
 	// Genuine native panic; make it catchable by interpreted recover().
 	m.panicking = true
@@ -5333,8 +5388,12 @@ func (m *Machine) buildCallFunc(fval Value, fnType reflect.Type) reflect.Value {
 		if out, ok := cb.interrupted(err, fnType); ok {
 			return out
 		}
+		if err == ErrGoexit { //nolint:errorlint // returned as is
+			Goexit()
+			return zeroResults(fnType)
+		}
 		if err != nil {
-			rs.raiseCallback(err)
+			runner.raiseRun(err)
 			return zeroResults(fnType)
 		}
 		return out
@@ -5379,8 +5438,12 @@ func (m *Machine) buildMethodExprFunc(codeAddr int, exprType reflect.Type) refle
 		if out, ok := cb.interrupted(err, exprType); ok {
 			return out
 		}
+		if err == ErrGoexit { //nolint:errorlint // returned as is
+			Goexit()
+			return zeroResults(exprType)
+		}
 		if err != nil {
-			rs.raiseCallback(err)
+			runner.raiseRun(err)
 			return zeroResults(exprType)
 		}
 		return out
@@ -5655,6 +5718,7 @@ func (m *Machine) newGoroutine(fval Value, args []Value, spread bool) (panicked 
 		debugInfoFn:     m.debugInfoFn,
 		PanicNilCompat:  m.PanicNilCompat,
 		sentinels:       m.sentinels,
+		goroutine:       true,
 	}
 	ctl := m.control()
 	if ctl != nil {
@@ -5666,8 +5730,8 @@ func (m *Machine) newGoroutine(fval Value, args []Value, spread bool) (panicked 
 		}
 		// An unrecovered panic in an interpreted goroutine returns from Run as an error.
 		// Go would crash the process; record it so main surfaces it. An
-		// interrupt is not a panic.
-		if err := child.Run(); err != nil && m.fault != nil && !errors.Is(err, ErrInterrupted) {
+		// interrupt is not a panic, nor is a Goexit.
+		if err := child.Run(); err != nil && m.fault != nil && err != ErrGoexit && !errors.Is(err, ErrInterrupted) { //nolint:errorlint // ErrGoexit is returned as is
 			m.fault.record(err)
 		}
 	}()

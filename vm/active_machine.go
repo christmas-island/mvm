@@ -8,7 +8,8 @@ import (
 // activeMachine tracks the currently running Machine per goroutine, so native
 // bridges (reflect dispatch, the runtime stack virtualizer) can reach it.
 type machineCell struct {
-	m atomic.Pointer[Machine]
+	m        atomic.Pointer[Machine]
+	hostRuns int // active runs the embedder started (goexit.go); used by this goroutine only
 }
 
 var activeMachine sync.Map // uintptr (g pointer) -> *machineCell
@@ -39,8 +40,15 @@ func SetActiveMachine(m *Machine) (prev *Machine) {
 // ActiveMachine returns the Machine currently set via SetActiveMachine on
 // the calling goroutine, or nil if none.
 func ActiveMachine() *Machine {
+	if c := goroutineCell(); c != nil {
+		return c.m.Load()
+	}
+	return nil
+}
+
+func goroutineCell() *machineCell {
 	if v, ok := activeMachine.Load(gid()); ok {
-		return v.(*machineCell).m.Load()
+		return v.(*machineCell)
 	}
 	return nil
 }

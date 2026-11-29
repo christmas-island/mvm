@@ -143,6 +143,10 @@ var ErrStaleMethodCall = stubs.ErrStaleCall
 // ErrInterrupted is the error of a run stopped by Interrupt or Stop.
 var ErrInterrupted = vm.ErrInterrupted
 
+// ErrGoexit is the error of a run whose code called runtime.Goexit: it did
+// not return, so there is no result.
+var ErrGoexit = vm.ErrGoexit
+
 // UseHostStdio keeps the interpreted os.Std{in,out,err} bound to the host's real
 // *os.File streams rather than routing them through the machine's SetIO writers.
 // The CLI (mvm run / mvm test) sets this so interpreted code sees genuine *os.File
@@ -302,8 +306,12 @@ func (i *Interp) evalCompiled(name string, compile func() error) (res reflect.Va
 	// An unrecovered goroutine panic surfaces either as the channel-abort sentinel
 	// (main was blocked) or as a pending fault (main finished first). record()
 	// already logged it; exit non-zero like Go, which crashes on such a panic.
-	if errors.Is(err, vm.ErrGoroutineFault) || (err == nil && i.PendingGoroutineFault() != nil) {
+	goexit := errors.Is(err, vm.ErrGoexit)
+	if errors.Is(err, vm.ErrGoroutineFault) || ((err == nil || goexit) && i.PendingGoroutineFault() != nil) {
 		err = &ExitError{Code: 2}
+	}
+	if goexit {
+		return reflect.Value{}, err // unwound: the stack holds no result
 	}
 	return i.Top().Reflect(), err
 }
