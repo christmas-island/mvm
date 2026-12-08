@@ -293,6 +293,15 @@ var wordShapes = []wordShape{
 	{Params: "i", Results: "iii"}, // RowsColumnTypePrecisionScale(int) (int64, int64, bool)
 	// Without this pool Token drops and fmt.ss never satisfies fmt.ScanState.
 	{Params: "ip", Results: "piipp"}, // fmt.ScanState.Token(bool, func(rune) bool) ([]byte, error)
+	// Stopgap pools for arbitrarily#17: methods whose shape had no pool were
+	// silently dropped from the type, so native interface calls (type assertion
+	// or reflect) failed. Named by the live MVM_WORDDROPS reports of the issue's
+	// two repros (io/fs readlink and a host function taking a one-method
+	// interface); the general shape-independent stub fix stays open there.
+	{Params: "pi", Results: "pipp", Size: 256}, // fs.ReadLinkFS.ReadLink / fs.LstatFS.Lstat: func(string) (string, error) / func(string) (fs.FileInfo, error)
+	{Params: "pi", Results: "pi"},              // host-interface repro: func(string) string
+	{Params: "p", Results: "pi"},               // host-interface repro: func(*Pair) string
+	{Params: "ii", Results: "pi"},              // host-interface repro: func(Pair) string
 }
 
 // wordShape is one ABI word-class shape. Params and Results are flat class

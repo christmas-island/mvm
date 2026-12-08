@@ -165,4 +165,8 @@ const (
 	poolSizeWi_ii          = 256
 	poolSizeWi_iii         = 256
 	poolSizeWip_piipp      = 256
+	poolSizeWpi_pipp       = 256
+	poolSizeWpi_pi         = 256
+	poolSizeWp_pi          = 256
+	poolSizeWii_pi         = 256
 )
