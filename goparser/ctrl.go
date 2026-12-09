@@ -704,7 +704,9 @@ func (p *Parser) parseSelectCase(cl Tokens, index int, pos int, ci *selectCase) 
 		assignIdx = assIdx
 	}
 	var chExpr Tokens
-	if defIdx < 0 && assIdx >= 0 {
+	assigned := false
+	switch {
+	case defIdx < 0 && assIdx >= 0:
 		// `case lhs[, ok] = <-ch:` receives into fresh temporaries and starts
 		// the body with `lhs[, ok] = tmp[, tmpOk]`: the targets may be any
 		// assignable operands (x.f, a[i], *p), are evaluated only once this
@@ -736,7 +738,8 @@ func (p *Parser) parseSelectCase(cl Tokens, index int, pos int, ci *selectCase) 
 		assign = append(assign, newSemicolon(apos))
 		bodyToks = append(assign, bodyToks...)
 		chExpr = header[assignIdx+1:]
-	} else if assignIdx >= 0 {
+		assigned = true
+	case assignIdx >= 0:
 		// Per-case scope so each case's variables are independent.
 		p.pushScope("c" + strconv.Itoa(index))
 		lhsToks := header[:assignIdx].Split(lang.Comma)
@@ -766,25 +769,26 @@ func (p *Parser) parseSelectCase(cl Tokens, index int, pos int, ci *selectCase) 
 			}
 		}
 		chExpr = header[assignIdx+1:]
-	} else {
+		assigned = true
+	default:
 		chExpr = header
 	}
 	if len(chExpr) == 0 || chExpr[0].Tok != lang.Arrow {
-		if assignIdx >= 0 {
+		if assigned {
 			p.popScope()
 		}
 		return p.errAt(cl[0], "select recv case requires <-")
 	}
 	var err error
 	if ci.chanToks, err = p.parseExpr(chExpr[1:], ""); err != nil {
-		if assignIdx >= 0 {
+		if assigned {
 			p.popScope()
 		}
 		return err
 	}
 	// Parse body after creating recv variables so the body can reference them.
 	ci.body, err = p.parseStmts(bodyToks)
-	if assignIdx >= 0 {
+	if assigned {
 		p.popScope()
 	}
 	return err
