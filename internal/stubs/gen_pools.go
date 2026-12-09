@@ -302,6 +302,34 @@ var wordShapes = []wordShape{
 	{Params: "pi", Results: "pi"},              // host-interface repro: func(string) string
 	{Params: "p", Results: "pi"},               // host-interface repro: func(*Pair) string
 	{Params: "ii", Results: "pi"},              // host-interface repro: func(Pair) string
+	// Remainder pools for arbitrarily#17: the register-only word shapes still
+	// without a pool after the stopgap block above, named by the live
+	// MVM_WORDDROPS report of the follow-up probe (one host function per
+	// one-method interface, an interpreted method behind it): the 1-word x
+	// 1-word grid completions over {p,i,f,g}, the two-word family completions
+	// (any = pp; a 2-int-word struct = ii), and the float-word shapes the same
+	// report flagged. Register dispatch only -- a signature whose words exceed
+	// the arch's register budget never reaches a pool entry (wordsFitRegs drops
+	// it as "over word budget" first), so every pool here is register-based.
+	{Params: "p", Results: "p"},    // func(*T) *T (clone/copy)
+	{Params: "p", Results: "f"},    // func(*T) float64 (geometry getter)
+	{Params: "p", Results: "g"},    // func(*T) float32
+	{Params: "i", Results: "f"},    // func(int) float64
+	{Params: "i", Results: "g"},    // func(int) float32
+	{Params: "f", Results: "p"},    // func(float64) *T (from-float constructor)
+	{Params: "f", Results: "i"},    // func(float64) int (conversion)
+	{Params: "f", Results: "g"},    // func(float64) float32 (narrowing)
+	{Params: "g", Results: "p"},    // func(float32) *T
+	{Params: "g", Results: "i"},    // func(float32) int
+	{Params: "g", Results: "f"},    // func(float32) float64 (widening)
+	{Params: "pi", Results: "pp"},  // func(string) any
+	{Params: "pi", Results: "ii"},  // func(string) (int, int)
+	{Params: "ii", Results: "ii"},  // func(T2) (int, int), T2 a 2-int-word struct
+	{Params: "pi", Results: "ipp"}, // func(string) (int, any)
+	{Params: "ii", Results: "ipp"}, // func(T2) (int, any)
+	{Params: "pi", Results: "pii"}, // func(string) []*T
+	{Params: "f", Results: "ii"},   // func(float64) (int, int)
+	{Params: "f", Results: "ipii"}, // func(float64) (int, []int)
 }
 
 // wordShape is one ABI word-class shape. Params and Results are flat class
