@@ -621,7 +621,7 @@ type. For each method it:
 1. matches the signature to a *shape* (`detectShape` -> `stubs.ShapeS1..S38`,
    including the stdlib-specific shapes registered via
    `vm.RegisterExtendedShapes`), falling back to a word-class shape
-   (`detectWordShape`, [ADR-022](../decisions/ADR-022-word-class-dispatch.md))
+   (`classifyWordShape`, [ADR-022](../decisions/ADR-022-word-class-dispatch.md))
    when no typed shape fits;
 2. builds a handler closure (the generic `makeHandlerS*`, an extended handler
    from `stdlib/synth_method_shapes.go`, or `makeWordCore` for the word path)

@@ -215,6 +215,7 @@ func InstallReflectSetSynthIfaceHook() {
 	})
 }
 
+// attachValueRecv fills t's value-receiver methods into the value reservation.
 func (m *Machine) attachValueRecv(t *mtype.Type) error {
 	if derive.HasNativeIdentity(t) {
 		return nil // methods dispatch natively
@@ -223,7 +224,7 @@ func (m *Machine) attachValueRecv(t *mtype.Type) error {
 	if len(specs) == 0 {
 		return nil
 	}
-	methods := toSynthMethods(m, t, specs)
+	methods, releases := toSynthMethods(m, t, specs)
 	res := derive.LookupReservation(t)
 	if res == nil && derive.IsGenericInstanceName(t.Name) {
 		return nil // see attachPtrRecv
@@ -231,18 +232,39 @@ func (m *Machine) attachValueRecv(t *mtype.Type) error {
 	if res == nil || res.Value() == nil {
 		return fmt.Errorf("synth: value-method type %s has no reservation at attach", derive.QualifiedTypeName(t))
 	}
-	return m.fillSynthMethods(res.Value(), methods)
+	return m.fillSynthMethods(res.Value(), methods, releases)
 }
 
-// fillSynthMethods installs methods, recording the release closure for ReleaseSynthMethods.
-func (m *Machine) fillSynthMethods(res *runtype.Reservation, methods []stubs.Method) error {
+// fillSynthMethods installs methods, recording the release closures (pool
+// slots and shared-entry cells) for ReleaseSynthMethods.
+func (m *Machine) fillSynthMethods(res *runtype.Reservation, methods []stubs.Method, releases []func()) error {
 	park, retire, err := stubs.FillMethodsRetirable(res, methods)
-	if park != nil {
-		m.synthReleasesMu.Lock()
-		m.synthReleases = append(m.synthReleases, synthRelease{park, retire})
-		m.synthReleasesMu.Unlock()
+	if err != nil {
+		for _, r := range releases {
+			r()
+		}
+		return err
 	}
-	return err
+	park0, retire0 := park, retire
+	if park != nil {
+		park = func() { park0(); runReleasesList(releases) }
+		retire = func() { retire0(); runReleasesList(releases) }
+	} else {
+		retire = func() { runReleasesList(releases) }
+	}
+	m.synthReleasesMu.Lock()
+	m.synthReleases = append(m.synthReleases, synthRelease{park, retire})
+	m.synthReleasesMu.Unlock()
+	return nil
+}
+
+// runReleasesList runs release closures, skipping nils.
+func runReleasesList(releases []func()) {
+	for _, r := range releases {
+		if r != nil {
+			r()
+		}
+	}
 }
 
 // synthRelease gives one fill's slots back (see stubs.FillMethodsRetirable).
@@ -286,7 +308,7 @@ func (m *Machine) attachPtrRecv(t *mtype.Type) error {
 	if len(specs) == 0 {
 		return nil
 	}
-	methods := toSynthMethods(m, t, specs)
+	methods, releases := toSynthMethods(m, t, specs)
 	res := derive.LookupReservation(t)
 	if res == nil && derive.IsGenericInstanceName(t.Name) {
 		// A monomorphized generic instance materialized before its method table was filled.
@@ -295,7 +317,7 @@ func (m *Machine) attachPtrRecv(t *mtype.Type) error {
 	if res == nil || res.Ptr() == nil {
 		return fmt.Errorf("synth: ptr-method type %s has no pointer reservation at attach", derive.QualifiedTypeName(t))
 	}
-	return m.fillSynthMethods(res.Ptr(), methods)
+	return m.fillSynthMethods(res.Ptr(), methods, releases)
 }
 
 // recvForm tells a handler how to reconstruct the receiver from the stub's iface data word.
@@ -354,11 +376,24 @@ func (s *synthMethodSpec) resolveDispatch(erased, precise reflect.Type) bool {
 		s.method.Rtype = erased
 		return true
 	}
-	if key, ok := detectWordShape(precise); ok {
+	if key, ok := classifyWordShape(precise, false); ok {
 		s.wordKey = key
 		s.method.Rtype = precise
 		return true
 	}
+	// Shape-independent fallback (ADR-022, "Shared-entry fallback"): the two
+	// families the pools cannot serve -- arrays of length > 1 (stack-passed on
+	// the register ABI) and signatures over the arch's argument-register budget
+	// -- attach through a per-slot makeFuncStub-frame trampoline instead of
+	// dropping. The precise (erased) signature is published; a failed dispatch
+	// panics through raiseMethodErr, matching plain Go semantics.
+	if sharedEntryFallback && acquireSharedEntryHook != nil {
+		s.wordKey = stubs.SharedEntryKey
+		s.method.Rtype = precise
+		return true
+	}
+	// Final miss: record the drop the classifier reported.
+	classifyWordShape(precise, true)
 	return false
 }
 
@@ -372,7 +407,7 @@ func shapeSwallowsDispatchErr(shape stubs.Shape) bool {
 
 func toSynthMethods(
 	m *Machine, t *mtype.Type, specs []synthMethodSpec,
-) []stubs.Method {
+) (methods []stubs.Method, releases []func()) {
 	out := make([]stubs.Method, len(specs))
 	for i, s := range specs {
 		if synthSharedPC {
@@ -387,6 +422,27 @@ func toSynthMethods(
 			continue
 		}
 		if s.wordKey != "" {
+			if s.wordKey == stubs.SharedEntryKey {
+				// Shared-entry fallback: the shared-entry mode installs the slot's
+				// trampoline as Ifn/Tfn and carries the method's reflect.MakeFunc
+				// closure; no pool slot or Core participates.
+				pc, release, err := acquireSharedEntryHook(m, t, s)
+				if err != nil {
+					panic(err)
+				}
+				out[i] = stubs.Method{
+					Name:        s.name,
+					Exported:    derive.IsExportedName(s.name),
+					PkgPath:     s.pkgName,
+					Sig:         s.method.Rtype,
+					SharedEntry: true,
+					SharedPC:    pc,
+				}
+				if release != nil {
+					releases = append(releases, release)
+				}
+				continue
+			}
 			out[i] = stubs.Method{
 				Name:     s.name,
 				Exported: derive.IsExportedName(s.name),
@@ -411,7 +467,7 @@ func toSynthMethods(
 			Handler:  handler,
 		}
 	}
-	return out
+	return out, releases
 }
 
 // allSynthMethods returns the resolved, shape-matching methods to install on

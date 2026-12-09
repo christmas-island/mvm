@@ -1,7 +1,7 @@
 //go:build !wasm
 
 // TestDetectWordShape pins the vm seam that gates a register-ABI word key against
-// the generated stub pools (detectWordShape resolves to the register classifier
+// the generated stub pools (classifyWordShape resolves to the register classifier
 // only when wordabi.WordABI0 is false). The pure classifier/marshaling is covered
 // by the wordabi package; end-to-end dispatch by interptest under a wasm runtime.
 
@@ -37,9 +37,9 @@ func TestDetectWordShape(t *testing.T) {
 		{nil, "", false},
 	}
 	for _, tc := range cases {
-		key, ok := detectWordShape(tc.sig)
+		key, ok := classifyWordShape(tc.sig, true)
 		if key != tc.key || ok != tc.ok {
-			t.Errorf("detectWordShape(%v) = %q,%v want %q,%v", tc.sig, key, ok, tc.key, tc.ok)
+			t.Errorf("classifyWordShape(%v) = %q,%v want %q,%v", tc.sig, key, ok, tc.key, tc.ok)
 		}
 	}
 }

@@ -155,6 +155,15 @@ type Method struct {
 	// does the marshaling.
 	WordKey string
 	Core    CoreFunc
+
+	// SharedEntry marks the shape-independent fallback dispatch (ADR-022,
+	// "Shared-entry fallback"): the slot is a per-method asm trampoline loading
+	// the method's reflect.MakeFunc closure (carried by the vm) into the arch
+	// closure-context register; SharedPC is that trampoline's address, installed
+	// as both Ifn and Tfn. Sig carries the precise (erased) signature; no pool
+	// slot, Shape, Handler, WordKey, or Core participates.
+	SharedEntry bool
+	SharedPC    uintptr
 }
 
 var errInvalidHandlerType = errors.New("stubs: handler type does not match shape")
@@ -164,6 +173,18 @@ var errInvalidHandlerType = errors.New("stubs: handler type does not match shape
 // stub PC (Ifn/Tfn) and a release closure that nils the slot's handler (freeing
 // its *Machine/*Type capture) and parks the slot for reuse by class c.
 func acquireSlot(m Method, c *slotClass) (pc uintptr, release func(), err error) {
+	// Shared-entry fallback (ADR-022, "Shared-entry fallback"): the slot is a
+	// per-method asm trampoline loading the method's closure (carried by the
+	// vm) into the closure-context register; no pool slot, Shape, Handler,
+	// WordKey, or Core participates. The vm has already claimed the cell and
+	// holds its release; FillMethods only needs the PC to fill the method table
+	// and the noop release to keep the per-method release list shape.
+	if m.SharedEntry {
+		if m.SharedPC == 0 {
+			return 0, nil, errInvalidHandlerType
+		}
+		return m.SharedPC, func() {}, nil
+	}
 	if m.WordKey != "" {
 		return acquireWordSlot(m.WordKey, m.Core, c)
 	}

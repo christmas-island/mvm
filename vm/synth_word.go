@@ -76,26 +76,30 @@ func (m *Machine) makeWordCoreABI0(t *mtype.Type, method mtype.Method, name stri
 	}
 }
 
-// detectWordShape classifies sig into its word-shape key, or ok=false if the
-// target is not 64-bit little-endian, any param/result is unclassifiable, the
-// words exceed the arch's budget, or no generated pool exists for the key (so an
-// attach never errors on it). Drops are recorded for the MVM_WORDDROPS report.
-func detectWordShape(sig reflect.Type) (key string, ok bool) {
+// classifyWordShape classifies sig into its word-shape key, or ok=false if the
+// word path cannot serve it. record controls the MVM_WORDDROPS entry: the
+// resolver pre-classifies silently (a shared-entry fallback attachment is not
+// a drop) and records only on the final miss.
+func classifyWordShape(sig reflect.Type, record bool) (key string, ok bool) {
 	key, reason, ok := wordabi.ClassifyWordSig(sig)
 	switch {
 	case !ok && reason != "":
-		wordabi.RecordUnsupDrop(reason, sig)
+		if record {
+			wordabi.RecordUnsupDrop(reason, sig)
+		}
 		return "", false
 	case !ok:
 		return "", false
 	case !stubs.HasWordShape(key):
-		wordabi.RecordPoolDrop(key, sig)
+		if record {
+			wordabi.RecordPoolDrop(key, sig)
+		}
 		return "", false
 	}
 	return key, true
 }
 
-// WordShapeDropReport summarizes the word-shapes detectWordShape dropped this
+// WordShapeDropReport summarizes the word-shapes the classifier dropped this
 // process (MVM_WORDDROPS; see ADR-022), or "" when unset or nothing dropped.
 func WordShapeDropReport() string { return wordabi.DropReport() }
 
