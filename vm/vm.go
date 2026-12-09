@@ -444,6 +444,13 @@ type Machine struct {
 	synthReleasesMu sync.Mutex
 	synthReleases   []synthRelease // give back this Machine's stub-pool slots.
 
+	// sharedEntryClosures keeps the fallback dispatch's reflect.MakeFunc closures
+	// (ADR-022, "Shared-entry fallback") reachable: a makeFuncImpl reachable only
+	// via the asm trampolines' raw pointer word is invisible to the GC. Released
+	// with the interpreter (Interp.Close). Guarded by sharedEntryMu.
+	sharedEntryMu       sync.Mutex
+	sharedEntryClosures []reflect.Value
+
 	// life is shared with every runner and goroutine machine cloned from this
 	// one, so it is reachable while any machine of the interpreter can run
 	// (see AfterCollected).

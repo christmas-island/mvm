@@ -71,7 +71,8 @@ func (m *Machine) buildStructEmbedSynth(layout, target reflect.Type, fieldIdx in
 		}
 		specs = append(specs, spec)
 	}
-	if err := m.fillSynthMethods(res, toSynthMethods(m, synthT, specs)); err != nil {
+	methods, releases := toSynthMethods(m, synthT, specs)
+	if err := m.fillSynthMethods(res, methods, releases); err != nil {
 		return nil
 	}
 	return res.Type()

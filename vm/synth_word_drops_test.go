@@ -8,7 +8,7 @@ import (
 	"github.com/mvm-sh/mvm/internal/wordabi"
 )
 
-// TestWordShapeDropReport checks that, with logging enabled, detectWordShape
+// TestWordShapeDropReport checks that, with logging enabled, classifyWordShape
 // records a classifiable-but-poolless signature under "missing pools" and (on the
 // register ABI) an unclassifiable one under "unsupported". The wasm/ABI0 classifier
 // carries every type as stack bytes, so it has no unclassifiable case -- only
@@ -24,7 +24,7 @@ func TestWordShapeDropReport(t *testing.T) {
 	// 2026-07-02 corpus harvest). It uses a signature no real method has, so the
 	// assertion is immune to drops other tests record into the shared collectors.
 	noPool := reflect.TypeOf((func(uintptr, uintptr, uintptr, uintptr, uintptr) (bool, bool, bool))(nil))
-	if _, ok := detectWordShape(noPool); ok {
+	if _, ok := classifyWordShape(noPool, true); ok {
 		t.Fatalf("expected %v to drop (no pool)", noPool)
 	}
 	want := []string{"missing pools", "iiiii_iii", "uintptr"}
@@ -34,7 +34,7 @@ func TestWordShapeDropReport(t *testing.T) {
 	// stays empty there. (float32 now classifies on both arches.)
 	if !wordabi.WordABI0 {
 		unclassifiable := reflect.TypeOf((func([2]int) bool)(nil))
-		if _, ok := detectWordShape(unclassifiable); ok {
+		if _, ok := classifyWordShape(unclassifiable, true); ok {
 			t.Fatalf("expected %v to drop (unclassifiable)", unclassifiable)
 		}
 		want = append(want, "unsupported")

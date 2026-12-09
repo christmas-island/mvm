@@ -42,11 +42,14 @@ Inverting the attach API (PC-based `runtype.MethodSpec`) lets `stubs` depend on
   | S37 | `func() (rune, int, error)` | `io.RuneReader` |
   | S38 | `func()` | niladic marker methods |
 
-- **`Method`** -- `{Name, Exported, Sig, Shape, Handler, WordKey, Core}`. The
-  shape-carrying input the vm builds. For a typed shape, `Handler` is the matching
-  `HandlerS*` closure; for the word-class path, a non-empty `WordKey` names the
-  generated word-shape pool and `Core` is the marshaling closure (`Shape`/`Handler`
-  ignored).
+- **`Method`** -- `{Name, Exported, Sig, Shape, Handler, WordKey, Core,
+  SharedEntry, SharedPC}`. The shape-carrying input the vm builds. For a typed
+  shape, `Handler` is the matching `HandlerS*` closure; for the word-class path,
+  a non-empty `WordKey` names the generated word-shape pool and `Core` is the
+  marshaling closure (`Shape`/`Handler` ignored); for the shared-entry fallback
+  (ADR-022, "Shared-entry fallback"), `SharedEntry` is set and `SharedPC` is the
+  per-slot trampoline address (no pool slot, Shape, Handler, WordKey, or Core
+  participates; the vm carries the closure).
 - **`HandlerS1` ... `HandlerS38`** -- per-shape handler function types.
 - **`CoreFunc`** -- the word-class marshaling closure type, `func(recv
   unsafe.Pointer, pw []unsafe.Pointer, sw []uint64, rpw []unsafe.Pointer, rsw
@@ -220,7 +223,7 @@ The `CoreFunc` -- built by the vm (`Machine.makeWordCore`) -- does the
 reflect-driven value<->word marshaling and owns the error policy.
 `registerWordPool` records each generated pool in a `sync.Map` keyed by the
 word-shape (`acquireWordSlot`/`HasWordShape` read it); the vm computes the same
-key independently via `detectWordShape`.
+key independently via its word-shape classifier (`classifyWordShape`).
 The path is gated to 64-bit little-endian targets; on 32-bit or big-endian targets
 only the typed shapes attach.
 On wasm (also 64-bit LE but a stack ABI, not registers) the vm classifies and
@@ -228,15 +231,27 @@ marshals by 8-byte stack slots instead of register words, packing sub-word struc
 fields; the generated pools are arch-agnostic source and shared (see ADR-022).
 
 The vm-side glue is *not* here -- `vm/synth_bridge.go` owns `detectShape`
-(signature -> `Shape`) and the generic `makeHandlerS*`, plus `detectWordShape`
-(signature -> word-shape key) and `makeWordCore` for the word path, because those
+(signature -> `Shape`) and the generic `makeHandlerS*`, plus the word-shape
+classifier (`classifyWordShape` in `vm/synth_word.go`, signature -> word-shape
+key) and `makeWordCore` for the word path, because those
 need `Machine`/`Iface`/`Type`.
 The shapes whose signatures name a specific stdlib package (`io/fs`, `log/slog`,
 `encoding/xml`) live in `stdlib/synth_method_shapes.go`, registered into vm via
 `vm.RegisterExtendedShapes`, so vm core need not import those packages; their
 handlers re-enter the interpreter through the exported `vm.SynthCall`.
 A method is matched to a typed shape first and only falls back to the word path,
-so the faster, error-aware typed handlers win where they apply.
+so the faster, error-aware typed handlers win where they apply. Signatures
+neither catalog serves -- arrays of length > 1 (stack-passed on the register
+ABI) and signatures over the arch's argument-register budget -- attach through
+the **shared-entry fallback** (ADR-022, "Shared-entry fallback"): a per-slot
+asm trampoline loads the method's `reflect.MakeFunc` closure into the arch
+closure-context register and branches (through a non-argument temp register;
+Go 1.26+ forbids direct cross-package asm references to std symbols) into
+`reflect.makeFuncStub`, which marshals
+register and stack args alike from the closure's dynamic bitmap. See
+[ADR-022](../decisions/ADR-022-word-class-dispatch.md) for the mechanism and
+arch coverage (amd64 + arm64; riscv64/ppc64le keep the drop behavior until
+verified; wasm untouched).
 
 ## Dependencies
 
@@ -268,5 +283,5 @@ after editing the shape catalog in `gen_pools.go`.
   disabled entirely on non-64-bit or big-endian targets.
 - The word-shape catalog is hand-curated (full enumeration would explode), so
   growing it is guided by telemetry: run with `MVM_WORDDROPS=1` and the process
-  reports, at exit, every signature `detectWordShape` dropped -- a "missing pools"
+  reports, at exit, every signature the word classifier dropped -- a "missing pools"
   list of word-shapes to add, plus an "unsupported" list (arrays / over budget).

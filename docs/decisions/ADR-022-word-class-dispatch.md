@@ -84,11 +84,11 @@ A `g` word still rides the shared `fw` float64 slot, widened to float64 at the s
 boundary and narrowed back by the vm -- exact for every float32 value.
 Sub-word-packed and padded struct fields each still take one whole register word at
 their true byte offset.
-Only arrays of length > 1 return `!ok`, so `detectWordShape` drops them -- the
+Only arrays of length > 1 return `!ok`, so the word classifier drops them -- the
 method simply does not attach, never mis-marshaled: such arrays are stack-passed
 under the register ABI.
 The wasm/ABI0 path (below) carries arrays as stack bytes.
-`detectWordShape` joins the param words, an underscore, and the result words into
+`ClassifyWordSig` joins the param words, an underscore, and the result words into
 the key (`pi_pppp`) and confirms a generated pool exists, so an attach never
 errors on an unsupported shape.
 
@@ -114,7 +114,7 @@ propagates through the native caller as in Go.
 
 `vm/synth_bridge.go`'s `allSynthMethods` and `promotedSynthMethods` resolve each
 method via `synthMethodSpec.resolveDispatch`: `detectShape` first, falling back
-to `detectWordShape`; a method matching neither is dropped, exactly as before
+to the word classifier; a method matching neither is dropped, exactly as before
 the fallback existed.
 The word path consumes the same erased signature the method table publishes
 (`eraseSynthIfaceParams`), so a synth non-empty interface param marshals as the
@@ -145,7 +145,7 @@ for a multi-register `int64` on a 32-bit target) and the integer-word packing is
 little-endian.
 The size check is a compile-time constant and the endianness check a one-time
 init probe, so the path is enabled on amd64/arm64/riscv64/ppc64le/wasm and
-disabled on 32-bit or big-endian targets; when disabled, `detectWordShape` drops
+disabled on 32-bit or big-endian targets; when disabled, the word classifier drops
 every method and only the arch-independent typed shapes attach -- correct, just
 less capable.
 The register budget caps the words on each side below the arch's argument
@@ -222,9 +222,80 @@ CI (the `wasm` job runs the synth-dispatch and interptest suites under wasip1).
   [synth-types](../modules/synth-types.md)) still hold; the word path adds a
   second slot source inside `stubs`, not a new rtype mechanism.
 
+### Shared-entry fallback
+
+The typed shapes and the word pools are still finite catalogs: a method whose
+signature has neither a typed shape nor a classifiable word shape dropped
+silently (an `MVM_WORDDROPS` entry, then a `reflect: Call using T as type ...`
+panic at the call site). The two structural families the pools cannot serve:
+- arrays of length > 1 -- stack-passed on the register ABI, so no register-word
+  key classifies them (`F(x [12]int) int`, `G(x [8]string) [8]string`);
+- signatures over the arch's argument-register budget (amd64: 9 int + 15 float
+  regs), where every leaf cannot get a word.
+
+The **shared-entry fallback** (this section; issue #17 option 2) makes those
+attach instead of drop. Itab dispatch passes no method identity, so the
+mechanism is one tiny asm trampoline *per slot* (not one shared entry):
+`sharedEntryK` loads `sharedCells[k]`'s closure pointer into the arch
+closure-context register (amd64 DX, arm64 R26) and branches to
+`reflect.makeFuncStub`'s code pointer -- held in `sharedTarget`, resolved at
+init from a probe `MakeFunc` value -- which owns all signature-generic
+marshaling -- register
+and stack args alike, straight from the closure's dynamic bitmap, with no word
+budget and no unclassifiable leaves. The branch is INDIRECT on purpose:
+Go 1.26+'s linker rejects cross-package assembly references to std symbols
+("invalid reference to reflect.makeFuncStub"), so a direct
+`JMP reflect·makeFuncStub(SB)` links on go1.25 but fails on go1.26/1.27.
+Two per-arch hazards pin the exact instruction sequence (both found by
+receipt): amd64's `JMP (AX)` is MEMORY-indirect -- it branches to `[AX]`,
+reading the target's code bytes as a pointer -- so the register form
+`JMP R12` is required; and the temp register must not be an argument register
+because `makeFuncStub` spills args only AFTER entry (clobbering amd64 AX
+shifted a `[12]int` param by one word). Temps: amd64 R12, arm64 R16,
+riscv64 X5, ppc64le R12 -- all outside each ABI's argument registers. The vm
+builds each method's closure with
+`reflect.MakeFunc` over the method's precise (synth-iface-erased) signature and
+re-enters the interpreter from it (`callMethod`, the same path the word path
+uses); the receiver is reconstructed from the itab data word exactly as the
+word path does (`recvFormFor`/`makeRecvValue`). A failed dispatch panics
+through `raiseCallback` -- the fallback adds attachments, never changes
+existing behavior (any typed- or word-shaped signature keeps its path), and it
+has no typed shape's error-swallowing policy (swallowErr is always false).
+
+Constraints that shaped it:
+- The trampolines are PURE ASM with **no Go declaration**: a body-less Go func
+  gets a compiler ABIInternal wrapper that shifts the stack-argument window and
+  corrupts stack-passed args. They are local (`<>`) symbols: unreachable from
+  Go and exempt from vet's missing-Go-declaration check.
+- The closures must stay GC-reachable: `sharedCells` is a Go-typed
+  `[1024]reflect.Value` (the trampolines read its ptr word at byte offset
+  `24*k+8`, pinned by a compile-time assert), and the vm additionally holds
+  each closure on the Machine (released with the interpreter). A
+  makeFuncImpl reachable only through the trampolines' raw pointer word would
+  be invisible to the GC.
+- Slot lifecycle rides the existing pool machinery (`freeSlots` classes,
+  `Sweep`, `Interp.Close`/`CloseAndRelease`); a released slot's cell is nil and
+  a stale call that the sweep missed throws on the nil context rather than
+  jumping through a freed pointer.
+
+Arch coverage: amd64 and arm64 carry trampolines (`stubs.SharedEntrySupported`;
+arm64 verified by CI's cross-compile job). riscv64 and ppc64le keep the drop
+behavior until their trampolines are verified -- their generated asm files are
+behind the never-set `sharedentry` build tag, so an unverified trampoline can
+never break those builds. Wasm is untouched (`synthSharedPC` returns before the
+fallback branch).
+
 ## Files
 
-- `vm/synth_word.go` -- the arch gate, `detectWordShape`/`wordShapeAvailable`,
+- `vm/shared_entry.go` -- the fallback wiring: `resolveDispatch`'s fallback
+  branch, the `reflect.MakeFunc` closure build (`acquireSharedEntryClosure`),
+  the Machine-held closure cells, and the `derive.ShapeAvailable` extension.
+- `internal/stubs/shared_entry.go` + `shared_entry_supported.go` +
+  `shared_entry_pc.go` + `shared_entry_cellsize.go` -- the slot table, gate,
+  PC accessor, and layout pins.
+- `internal/stubs/shared_entry_asm_{amd64,arm64}.s` -- the generated per-slot
+  trampolines (riscv64/ppc64le variants behind `sharedentry`, not built).
+- `vm/synth_word.go` -- the arch gate, `classifyWordShape`/`wordShapeAvailable`,
   and the `classifyWordSig`/`makeWordCore` per-arch selectors.
 - `vm/synth_word_regabi.go` -- the register-ABI classifier (`classifyType`,
   one word per leaf) and marshaling.
@@ -236,9 +307,9 @@ CI (the `wasm` job runs the synth-dispatch and interptest suites under wasip1).
 - `stdlib/stubs/gen_pools.go` -- the `wordShapes` catalog and the `emitWord`
   generator.
 - `stdlib/stubs/pool_w*.go` -- generated per-shape stub pools and dispatchers.
-- `stdlib/stubs/registry.go` -- `Method.WordKey`/`Core`; `acquireSlot` routes
-  `WordKey`.
-- `vm/synth_bridge.go` -- `resolveDispatch` (typed first, word fallback);
-  `toSynthMethods` builds the word-path `Method`.
+- `internal/stubs/registry.go` -- `Method.WordKey`/`Core`; `acquireSlot` routes
+  `WordKey` and `Method.SharedEntry`.
+- `interptest/shared_entry_test.go` -- the GREEN tests (wide shapes attach;
+  pooled controls unchanged) and the red receipt sources they replace.
 - `derive/derive.go` -- reserve gates accept word-shaped methods (via the `derive.ShapeAvailable` hook the vm registers).
 - `.github/workflows/go.yml` -- amd64 + arm64 build matrix.
