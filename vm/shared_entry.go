@@ -4,7 +4,6 @@ package vm
 
 import (
 	"reflect"
-	"unsafe"
 
 	"github.com/mvm-sh/mvm/internal/derive"
 	"github.com/mvm-sh/mvm/internal/runtype"
@@ -94,14 +93,13 @@ func acquireSharedEntryClosure(m *Machine, t *mtype.Type, spec synthMethodSpec) 
 	}
 	numIn := sig.NumIn()
 	args := make([]reflect.Type, 0, numIn+1)
-	// Itab dispatch passes the receiver as the interface data word: a *T for
-	// both pointer and boxed value receivers (makeRecvValue copies value
-	// receivers), so the closure takes the receiver as *T in every form it
-	// serves. recvWord (direct-iface value receivers) is skipped: direct-iface
-	// kinds are single-word values, so word shapes already cover every method
-	// whose receiver classifies, and a fallback method always has a boxable
-	// receiver.
-	if spec.form != recvWord {
+	// Itab dispatch always passes the receiver as the interface data word:
+	// *T for pointer and boxed value receivers (makeRecvValue copies value
+	// receivers), and T directly for direct-iface value receivers (recvWord,
+	// e.g. map/chan/func/ptr or single-pointer struct/array).
+	if spec.form == recvWord {
+		args = append(args, t.Rtype)
+	} else {
 		args = append(args, reflect.PointerTo(t.Rtype))
 	}
 	for i := range numIn {
@@ -131,16 +129,20 @@ func acquireSharedEntryClosure(m *Machine, t *mtype.Type, spec synthMethodSpec) 
 // re-enter the interpreter (callMethod), and on a failed dispatch panic
 // through raiseCallback (swallowErr is always false on the fallback).
 //
-// The closure signature is the itab form of the method: receiver pointer
-// first (unless recvWord), then the method's own params, all as values (not
-// variadic-spread): reflect calls it with one Value per ABI parameter, which
-// matches MakeFunc's calling convention for a non-variadic signature.
+// The closure signature is the itab form of the method: receiver first (T for
+// direct-iface value receivers, *T for pointer and boxed value receivers),
+// then the method's own params.
 func (m *Machine) makeSharedEntryCore(t *mtype.Type, spec synthMethodSpec) func([]reflect.Value) []reflect.Value {
 	methodSig := spec.method.Rtype
 	name := spec.name
 	form := spec.form
 	return func(in []reflect.Value) []reflect.Value {
-		rv := makeRecvValue(t.Rtype, unsafe.Pointer(in[0].Pointer()), form)
+		var rv reflect.Value
+		if form == recvWord {
+			rv = runtype.Exportable(in[0])
+		} else {
+			rv = makeRecvValue(t.Rtype, in[0].UnsafePointer(), form)
+		}
 		argv := make([]reflect.Value, len(in)-1)
 		copy(argv, in[1:])
 		for i, av := range argv {

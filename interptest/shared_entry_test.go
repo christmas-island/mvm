@@ -120,3 +120,100 @@ func TestSharedEntryFallbackPooledControls(t *testing.T) {
 		t.Errorf("stdout: got %q, want leading %v with pooled sum %q", stdout, want[:2], want[2])
 	}
 }
+
+type WideRet interface{ WideRet() [8]string }
+
+func TestSharedEntryDirectIfaceValueReceiver(t *testing.T) {
+	if runtime.GOARCH == "wasm" {
+		t.Skip("the fallback needs the per-arch makeFuncStub trampolines; wasm keeps its own path")
+	}
+	const src = `package main
+
+import (
+	"host"
+	"strconv"
+)
+
+// Box is a direct-iface struct (single pointer field -> recvWord on value receiver).
+type Box struct{ p *int }
+
+func (b Box) WideSum(x [12]int) int {
+	s := *b.p
+	for _, v := range x {
+		s += v
+	}
+	return s
+}
+
+func (b Box) WideRet() [8]string {
+	var out [8]string
+	for i := range out {
+		out[i] = strconv.Itoa(*b.p + i)
+	}
+	return out
+}
+
+// M is a direct-iface map (recvWord on value receiver).
+type M map[string]int
+
+func (m M) WideSum(x [12]int) int {
+	s := m["base"]
+	for _, v := range x {
+		s += v
+	}
+	return s
+}
+
+// Arr1 is a direct-iface 1-element array (recvWord on value receiver).
+type Arr1 [1]*int
+
+func (a Arr1) WideSum(x [12]int) int {
+	s := *a[0]
+	for _, v := range x {
+		s += v
+	}
+	return s
+}
+
+// Fn is a direct-iface func (recvWord on value receiver).
+type Fn func() int
+
+func (f Fn) WideSum(x [12]int) int {
+	s := f()
+	for _, v := range x {
+		s += v
+	}
+	return s
+}
+
+func main() {
+	n := 100
+	println(host.UseWide(Box{p: &n}))
+	r := host.UseWideRet(Box{p: &n})
+	println(r[0], r[7])
+	println(host.UseWide(M{"base": 200}))
+	println(host.UseWide(Arr1{&n}))
+	println(host.UseWide(Fn(func() int { return 300 })))
+}
+`
+	var stdout, stderr strings.Builder
+	i := interp.NewInterpreter(golang.GoSpec)
+	releaseAtEnd(t, i)
+	i.ImportPackageValues(stdlib.Values)
+	i.ImportPackageValues(map[string]map[string]reflect.Value{"host": {
+		"UseWide": reflect.ValueOf(func(w Wide) int {
+			return w.WideSum([12]int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
+		}),
+		"UseWideRet": reflect.ValueOf(func(w WideRet) [8]string {
+			return w.WideRet()
+		}),
+	}})
+	i.SetIO(nil, &stdout, &stderr)
+	if _, err := i.Eval("shared_entry_recvword_test.go", src); err != nil {
+		t.Fatalf("Eval: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+	}
+	want := "178\n100 107\n278\n178\n378\n"
+	if stdout.String() != want {
+		t.Errorf("stdout: got %q, want %q", stdout.String(), want)
+	}
+}
